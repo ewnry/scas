@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" role="img" aria-label="SCAS — Simple Codex Account Switcher">
+<rect width="1280" height="300" rx="16" fill="#151a18"/>
+<path d="M640 0v300M0 250h1280" stroke="#29362e"/>
+<circle cx="64" cy="58" r="5" fill="#b7cfb8"/><text x="82" y="64" fill="#9eafa3" font-family="Segoe UI,Arial,sans-serif" font-size="16">ewnry / scas</text>
+<text x="54" y="160" fill="#e3ebe4" font-family="Segoe UI,Arial,sans-serif" font-size="91" font-weight="700" letter-spacing="-5">SCAS<tspan fill="#95bc9e">.</tspan></text>
+<text x="59" y="202" fill="#a1aea4" font-family="Segoe UI,Arial,sans-serif" font-size="21">Simple Codex Account Switcher</text>
+<text x="59" y="280" fill="#a1aea4" font-family="Segoe UI,Arial,sans-serif" font-size="13">ACCOUNTS / LIMITS / SWITCH</text>
+<g font-family="Segoe UI,Arial,sans-serif">
+<text x="688" y="55" fill="#a1aea4" font-size="13">Less window. More switching.</text>
+<rect x="680" y="78" width="546" height="64" rx="8" fill="#233128" stroke="#425d49"/>
+<circle cx="707" cy="110" r="4" fill="#98c9a4"/>
+<text x="725" y="105" fill="#e3ebe4" font-size="15" font-weight="600">Personal</text><text x="725" y="125" fill="#a1aea4" font-size="12">Plus</text>
+<rect x="883" y="107" width="90" height="4" rx="2" fill="#354238"/><rect x="883" y="107" width="68" height="4" rx="2" fill="#b7cfb8"/>
+<text x="989" y="115" fill="#dce7de" font-size="13">76%</text><text x="1094" y="115" fill="#a1aea4" font-size="13">Active</text>
+<rect x="680" y="154" width="546" height="64" rx="8" fill="#1c221f" stroke="#303a33"/>
+<text x="725" y="181" fill="#e3ebe4" font-size="15" font-weight="600">Work</text><text x="725" y="201" fill="#a1aea4" font-size="12">Pro</text>
+<rect x="883" y="183" width="90" height="4" rx="2" fill="#354238"/><rect x="883" y="183" width="83" height="4" rx="2" fill="#95bc9e"/>
+<text x="989" y="191" fill="#dce7de" font-size="13">92%</text>
+<rect x="1070" y="169" width="130" height="34" rx="5" fill="#b7cfb8"/><text x="1090" y="191" fill="#17271d" font-size="13" font-weight="600">Switch</text><path d="M1160 186h17m-5-5 5 5-5 5" fill="none" stroke="#17271d" stroke-width="1.5"/>
+<text x="688" y="280" fill="#a1aea4" font-size="13">WINDOWS x64 · C++ / WEBVIEW2</text>
+</g></svg>

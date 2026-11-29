@@ -1,14 +1,52 @@
-# SCAS
+<div align="center">
 
-**Simple Codex Account Switcher** — компактный переключатель аккаунтов Codex для Windows.
+<img src="docs/banner.svg" width="100%" alt="SCAS — Simple Codex Account Switcher" />
 
-Аккаунт, тариф Free / Plus / Pro, остаток лимитов и количество banked-сбросов — в одной строке. Переключение перезапускает Codex; локальные чаты и проекты остаются общими.
+<br />
+<br />
 
-## Скачать и запустить
+**Все аккаунты Codex. Лимиты перед глазами. Переключение в один клик.**
 
-Скачайте архив из [Releases](https://github.com/ewnry/scas/releases), распакуйте и запустите `SCAS.exe`. Сначала закройте прежний переключатель. Существующие профили подхватываются автоматически.
+[![Release](https://img.shields.io/github/v/release/ewnry/scas?style=for-the-badge&color=95bc9e&label=SCAS)](https://github.com/ewnry/scas/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64-586b60?style=for-the-badge)](https://github.com/ewnry/scas/releases/latest)
+[![C++](https://img.shields.io/badge/C%2B%2B-20-718e79?style=for-the-badge&logo=cplusplus&logoColor=white)](source)
+[![Downloads](https://img.shields.io/github/downloads/ewnry/scas/total?style=for-the-badge&color=586b60)](https://github.com/ewnry/scas/releases)
 
-Нужны установленный Codex и Microsoft Edge WebView2 Runtime. Для автоматического входа дополнительно нужны Node.js 20+ и Edge. Оставьте `login-helper.cjs` и папку `login-runtime` рядом с EXE.
+### [Скачать для Windows →](https://github.com/ewnry/scas/releases/latest)
+
+[Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Использование](#использование) · [Сборка](#сборка)
+
+</div>
+
+---
+
+**SCAS** — Simple Codex Account Switcher. Небольшой переключатель аккаунтов для Windows: почта, тариф, остаток лимитов и banked-сбросы собраны в компактных строках.
+
+<img src="docs/preview.png" width="100%" alt="Тёмная тема SCAS: аккаунты, планы, остатки лимитов и banked-сбросы" />
+
+<sub>Демонстрационные аккаунты и значения. Реальные данные загружаются из установленного Codex.</sub>
+
+## Возможности
+
+| | Что умеет SCAS |
+| :--- | :--- |
+| **Аккаунты** | Добавление, переименование, поиск и удаление сохранённых входов |
+| **Лимиты** | Остаток по периодам, тариф Free / Plus / Pro и дополнительные категории |
+| **Banked** | Количество доступных сбросов без их расходования |
+| **Переключение** | Перезапуск Codex с выбранным аккаунтом и общей локальной историей |
+| **Автовход** | Почта и пароль, необязательный TOTP; дополнительные проверки вручную |
+| **Интерфейс** | Светлая и тёмная темы, скрытие почты, автообновление |
+
+## Быстрый старт
+
+1. Скачайте **SCAS-windows-x64.zip** из [последнего релиза](https://github.com/ewnry/scas/releases/latest).
+2. Распакуйте архив и закройте старое окно переключателя, если оно открыто.
+3. Запустите **SCAS.exe**, добавьте аккаунт и нажмите **«Переключить»**.
+
+> [!NOTE]
+> Нужны установленный **Codex** и **Microsoft Edge WebView2 Runtime**. Для автовхода дополнительно нужны **Node.js 20+** и **Edge**. Сохраняйте `login-helper.cjs` и `login-runtime` рядом с EXE.
+
+Локальные чаты и проекты остаются общими. Облачные данные зависят от выбранного аккаунта. Существующие профили старого переключателя подхватываются автоматически.
 
 ## Использование
 
@@ -36,3 +74,9 @@ npm install --prefix login-runtime --omit=dev
 ## Проверено
 
 Сборка MSVC с `/W4 /WX`; интерфейс, переключение сообщений, удаление и защиты профилей; Free/Plus/Pro, неизвестный тариф и banked-счётчик; TOTP по векторам RFC 6238; браузерный сценарий почта → пароль → TOTP на перехваченных тестовых страницах. Реальный автовход зависит от текущих форм сервиса и дополнительных проверок.
+
+---
+
+<div align="center">
+<sub>SCAS · by <a href="https://github.com/ewnry">ewnry</a> · самостоятельный проект, не официальный продукт OpenAI</sub>
+</div>
