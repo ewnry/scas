@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+  <title>SCAS — Simple Codex Account Switcher</title>
+  <style>{{TOKENS}}
+  {{STYLES}}</style>
+</head>
+<body>
+  <div class="app">
+    <header class="app-header">
+      <div class="app-title"><h1>SCAS</h1><span class="app-subtitle">Simple Codex Account Switcher</span></div>
+      <label class="searchbox"><i class="i" data-icon="search" aria-hidden="true"></i><input id="search" type="text" placeholder="Найти аккаунт" aria-label="Поиск аккаунта" autocomplete="off" spellcheck="false"><button class="clear-search" id="clearSearch" aria-label="Очистить поиск" type="button" hidden><i class="i" data-icon="close" aria-hidden="true"></i></button></label>
+      <div class="toolbar" aria-label="Управление приложением">
+        <button class="button" id="cancelAction" hidden>Отменить</button>
+        <button class="icon-button" id="refreshBtn" aria-label="Обновить данные" title="Обновить данные"><i class="i" data-icon="refresh" aria-hidden="true"></i></button>
+
+
+        <button class="icon-button" id="settingsBtn" aria-label="Настройки" title="Настройки"><i class="i" data-icon="settings" aria-hidden="true"></i></button>
+        <button class="button primary" id="addBtn"><i class="i" data-icon="plus" aria-hidden="true"></i>Добавить</button>
+      </div>
+    </header>
+    <div class="recovery-banner" id="recoveryBanner" role="alert" hidden><span>Предыдущее переключение не завершено.</span><button class="button" id="recoverBtn">Восстановить вход</button></div>
+    <main class="workspace">
+      <section class="accounts-pane" aria-label="Сохранённые аккаунты">
+        <div class="list-heading" aria-hidden="true"><span>Аккаунт <span class="account-count" id="count"></span></span><span>План</span><span>Осталось</span><span title="Banked-сбросы">Сбросы</span><span></span><span></span></div>
+        <div class="account-list" id="accounts" role="list" aria-label="Список профилей"></div>
+        <div class="empty-search" id="emptySearch" hidden>
+          <i class="i" data-icon="search" aria-hidden="true"></i>
+          <strong>Ничего не найдено</strong>
+          <p>Попробуйте другое имя или почту.</p>
+          <button class="button" id="resetSearch">Сбросить поиск</button>
+        </div>
+      </section>
+      <dialog id="detailsDialog" aria-label="Аккаунт"><button class="icon-button detail-close" id="closeDetails" aria-label="Закрыть"><i class="i" data-icon="close" aria-hidden="true"></i></button><section class="detail-pane" aria-labelledby="detailName">
+        <article class="account-detail" id="details">
+          <div class="identity">
+            <div class="avatar" id="detailAvatar" aria-hidden="true"><i class="i" data-icon="user"></i></div>
+            <div class="identity-text"><h2 id="detailName">Загрузка…</h2><p class="identity-email" id="detailEmail"></p></div>
+            <div class="plan-display" id="planDisplay" hidden><strong id="detailPlan"></strong></div>
+          </div>
+          <div class="details-body">
+            <div class="limits-heading"><h3 id="limitsTitle" class="sr-only">Лимиты</h3><span class="updated" id="updated"></span></div>
+            <label class="bucket-control" id="bucketControl" hidden><span>Категория</span><select id="bucketSelect" aria-label="Категория лимитов"></select></label>
+            <div id="detailContent"></div>
+          </div>
+          <div class="detail-actions">
+            <button class="button primary" id="openSelected"><i class="i" data-icon="arrow" aria-hidden="true"></i><span>Открыть в Codex</span></button>
+            <button class="button neutral" id="renameBtn" title="Изменить имя">Имя</button>
+            <button class="button neutral" id="folderSelected" title="Открыть общую папку Codex"><i class="i" data-icon="folder" aria-hidden="true"></i>Папка</button>
+            <button class="button neutral delete-button" id="removeBtn">Удалить</button>
+          </div>
+        </article>
+      </section></dialog>
+    </main>
+  </div>
+  <dialog id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeDesc">
+    <h2 id="removeTitle">Удалить аккаунт?</h2>
+    <p id="removeDesc"></p>
+    <div class="dialog-actions"><button class="button" id="cancelRemove">Отмена</button><button class="button danger" id="confirmRemove">Удалить</button></div>
+  </dialog>
+  <dialog id="nameDialog" aria-labelledby="dialogTitle" aria-describedby="dialogDesc">
+    <form id="nameForm" novalidate>
+      <div class="dialog-heading"><h2 id="dialogTitle">Добавить аккаунт</h2></div>
+      <p id="dialogDesc">Вход в браузере. Локальные чаты сохранятся.</p>
+      <div id="credentialsRow"><label for="credentials">Данные входа</label><input id="credentials" type="password" autocomplete="off" spellcheck="false" placeholder="почта | пароль | 2FA-секрет" maxlength="4096"><small class="credentials-note">Без 2FA: почта | пароль. Номер и SMS — вручную в браузере.</small></div>
+      <label for="accountName">Имя (необязательно)</label>
+      <input id="accountName" maxlength="60" placeholder="Например, Работа" autocomplete="off" aria-describedby="formError nameCount">
+      <div class="field-footer"><div class="form-error" id="formError" role="alert"></div><span class="counter" id="nameCount">0 / 60</span></div>
+      <div class="dialog-actions"><button class="button" type="button" id="cancelName">Отмена</button><button class="button primary" type="submit" id="saveName">Добавить и войти</button></div>
+    </form>
+  </dialog>
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="dialog-heading"><h2 id="settingsTitle">Настройки</h2><button class="icon-button" id="closeSettings" aria-label="Закрыть настройки"><i class="i" data-icon="close" aria-hidden="true"></i></button></div>
+    <div class="setting-row"><div class="setting-copy"><strong>Автообновление</strong><small>Раз в минуту, пока окно открыто</small></div><button class="toggle" id="autoBtn" role="switch" aria-label="Автообновление" aria-checked="true"></button></div>
+    <div class="setting-row"><span class="setting-copy">Тема</span>        <button class="icon-button" id="themeBtn" aria-label="Включить тёмную тему" title="Включить тёмную тему"><span class="theme-symbol" aria-hidden="true"></span></button></div>
+    <div class="setting-row"><span class="setting-copy">Скрывать почту</span>        <button class="icon-button" id="privacyBtn" aria-label="Скрыть почту" title="Скрыть почту"><i class="i" data-icon="lock" aria-hidden="true"></i></button></div>
+    <button class="settings-help" id="helpBtn"><i class="i" data-icon="info" aria-hidden="true"></i>Как добавить аккаунт</button>
+  </dialog>
+  <dialog id="helpDialog" aria-labelledby="helpTitle">
+    <div class="dialog-heading"><h2 id="helpTitle">Первый вход</h2></div>
+    <ol class="help-steps">
+      <li>Нажмите <strong>«Добавить аккаунт»</strong> и задайте имя профиля.</li>
+      <li>В открывшемся браузере войдите в нужный аккаунт. До завершения входа текущий Codex продолжит работать.</li>
+      <li>После входа Codex перезапустится. В дальнейшем выберите аккаунт в списке и нажмите «Переключить».</li>
+    </ol>
+    <p>Локальные проекты и чаты общие для всех аккаунтов. Перед переключением завершите активные задачи: окно Codex будет перезапущено. Облачные данные зависят от выбранного аккаунта.</p>
+    <div class="dialog-actions"><button class="button primary" id="closeHelp">Понятно</button></div>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
+  <script>{{SCRIPT}}</script>
+</body>
+</html>

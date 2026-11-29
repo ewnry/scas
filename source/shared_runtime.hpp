@@ -1,0 +1,207 @@
+
+// ================================================================================
+// Exclusive release:
+// TG Bot: t.me/imguisource_bot
+// TG 1: t.me/ImGui_Source_FIXNEY (ImGui Source)
+// TG 2: t.me/il2cpp_src (shit src 🧨)
+// ================================================================================
+
+#pragma once
+#include "shared.hpp"
+#include <wrl.h>
+
+SharedAccounts sharedAccounts(const Store& store,const fs::path& home={},const fs::path& desktop={}) {
+    return {store,home.empty()?fs::path(knownFolder(FOLDERID_Profile))/L".codex":home,
+        desktop.empty()?fs::path(knownFolder(FOLDERID_RoamingAppData))/L"Codex":desktop,!home.empty()};
+}
+struct ComScope {
+    HRESULT result=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    ~ComScope(){if(SUCCEEDED(result))CoUninitialize();}
+};
+struct VariantScope { VARIANT value;VariantScope(){VariantInit(&value);}~VariantScope(){VariantClear(&value);} };
+vector<DWORD> sharedProcesses(const SharedAccounts& accounts,const fs::path& exe,Json* diagnostic=nullptr) {
+    using Microsoft::WRL::ComPtr;
+    ComScope com;
+    ComPtr<IWbemLocator> locator;
+    HRESULT hr=CoCreateInstance(CLSID_WbemLocator,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&locator));
+    if(FAILED(hr))throw std::runtime_error("Не удалось проверить окна Codex через Windows WMI.");
+    ComPtr<IWbemServices> services;BSTR name=SysAllocString(L"ROOT\\CIMV2");
+    hr=locator->ConnectServer(name,nullptr,nullptr,nullptr,0,nullptr,nullptr,&services);SysFreeString(name);
+    if(FAILED(hr))throw std::runtime_error("Windows WMI недоступен. Переключение не начато.");
+    hr=CoSetProxyBlanket(services.Get(),RPC_C_AUTHN_WINNT,RPC_C_AUTHZ_NONE,nullptr,RPC_C_AUTHN_LEVEL_CALL,RPC_C_IMP_LEVEL_IMPERSONATE,nullptr,EOAC_NONE);
+    if(FAILED(hr))throw std::runtime_error("Не удалось проверить процессы Codex.");
+    ComPtr<IEnumWbemClassObject> rows;
+    BSTR language=SysAllocString(L"WQL"),query=SysAllocString(L"SELECT ProcessId,CommandLine,ExecutablePath FROM Win32_Process WHERE Name='ChatGPT.exe'");
+    hr=services->ExecQuery(language,query,WBEM_FLAG_FORWARD_ONLY|WBEM_FLAG_RETURN_IMMEDIATELY,nullptr,&rows);
+    SysFreeString(language);SysFreeString(query);
+    if(FAILED(hr))throw std::runtime_error("Не удалось получить список процессов Codex.");
+    vector<DWORD> result;
+    for(;;) {
+        ComPtr<IWbemClassObject> row;ULONG count=0;
+        hr=rows->Next(5000,1,&row,&count);
+        if(FAILED(hr)||hr==WBEM_S_TIMEDOUT)throw std::runtime_error("Проверка процессов Codex не завершилась.");
+        if(!count)break;
+        VariantScope path,command,id;
+        row->Get(L"ExecutablePath",0,&path.value,nullptr,nullptr);row->Get(L"CommandLine",0,&command.value,nullptr,nullptr);row->Get(L"ProcessId",0,&id.value,nullptr,nullptr);
+        if(path.value.vt!=VT_BSTR||command.value.vt!=VT_BSTR||_wcsicmp(path.value.bstrVal,exe.c_str())!=0)continue;
+        int argc=0;auto argv=CommandLineToArgvW(command.value.bstrVal,&argc);if(!argv)continue;
+        bool child=false;fs::path dataPath;
+        for(int n=1;n<argc;++n) {
+            wstring arg=argv[n];if(arg.starts_with(L"--type="))child=true;
+            if(arg.starts_with(L"--user-data-dir="))dataPath=arg.substr(16);
+            else if(arg==L"--user-data-dir"&&n+1<argc)dataPath=argv[++n];
+        }
+        LocalFree(argv);if(child)continue;
+        bool same=dataPath.empty()?!accounts.testPaths:_wcsicmp(fs::absolute(dataPath).lexically_normal().c_str(),fs::absolute(accounts.desktopData).lexically_normal().c_str())==0;
+        if(diagnostic)diagnostic->push_back({{"pidType",id.value.vt},{"pid",id.value.ulVal},{"dataPath",utf8(dataPath.wstring())},{"expected",utf8(accounts.desktopData.wstring())},{"same",same}});
+        if(same&&id.value.vt==VT_I4)result.push_back(static_cast<DWORD>(id.value.lVal));
+        else if(same&&id.value.vt==VT_UI4)result.push_back(id.value.ulVal);
+    }
+    return result;
+}
+UINT quitMenuCommand(HMENU menu) {
+    if(!menu)return 0;
+    for(int n=0;n<GetMenuItemCount(menu);++n) {
+        if(UINT nested=quitMenuCommand(GetSubMenu(menu,n)))return nested;
+        wchar_t label[512]{};GetMenuStringW(menu,static_cast<UINT>(n),label,512,MF_BYPOSITION);
+        wstring text=label;std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c){return static_cast<wchar_t>(towupper(c));});
+        if(text.find(L"CTRL+Q")!=wstring::npos){UINT command=GetMenuItemID(menu,n);if(command!=static_cast<UINT>(-1))return command;}
+    }
+    return 0;
+}
+void focusCodexWindow(HWND window) {
+    DWORD current=GetCurrentThreadId(),target=GetWindowThreadProcessId(window,nullptr);
+    DWORD foreground=GetWindowThreadProcessId(GetForegroundWindow(),nullptr);
+    MSG message{};PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE);
+    BOOL attachedForeground=foreground&&foreground!=current?AttachThreadInput(current,foreground,TRUE):FALSE;
+    BOOL attachedTarget=target&&target!=current&&target!=foreground?AttachThreadInput(current,target,TRUE):FALSE;
+    ShowWindowAsync(window,SW_RESTORE);BringWindowToTop(window);SetForegroundWindow(window);
+    if(attachedTarget)AttachThreadInput(current,target,FALSE);
+    if(attachedForeground)AttachThreadInput(current,foreground,FALSE);
+}
+bool requestCodexQuit(DWORD pid) {
+    struct Windows { DWORD pid;vector<HWND> handles; } found{pid,{}};
+    EnumWindows([](HWND window,LPARAM parameter)->BOOL {
+        auto& found=*reinterpret_cast<Windows*>(parameter);DWORD owner=0;GetWindowThreadProcessId(window,&owner);
+        wchar_t cls[128]{};GetClassNameW(window,cls,128);
+        if(owner==found.pid&&wstring(cls)==L"Chrome_WidgetWin_1")found.handles.push_back(window);
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&found));
+    std::stable_sort(found.handles.begin(),found.handles.end(),[](HWND a,HWND b){return IsWindowVisible(a)>IsWindowVisible(b);});
+    for(HWND window:found.handles)if(UINT command=quitMenuCommand(GetMenu(window))){PostMessageW(window,WM_COMMAND,MAKEWPARAM(command,0),0);return true;}
+    for(HWND window:found.handles) {
+        focusCodexWindow(window);
+        for(int n=0;n<20;++n) {
+            DWORD foreground=0;GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+            if(foreground==pid) {
+                INPUT keys[4]{};for(auto& key:keys)key.type=INPUT_KEYBOARD;
+                keys[0].ki.wVk=VK_CONTROL;keys[1].ki.wVk='Q';keys[2].ki.wVk='Q';keys[2].ki.dwFlags=KEYEVENTF_KEYUP;
+                keys[3].ki.wVk=VK_CONTROL;keys[3].ki.dwFlags=KEYEVENTF_KEYUP;
+                SetLastError(0);UINT inserted=SendInput(4,keys,sizeof(INPUT));
+                if(inserted!=4)throw std::runtime_error("Windows не передал команду выхода Codex (код "+std::to_string(GetLastError())+", событий "+std::to_string(inserted)+"). Вход не изменён.");
+                return true;
+            }
+            Sleep(25);focusCodexWindow(window);
+        }
+    }
+    return false;
+}
+void closeSharedCodex(const SharedAccounts& accounts,const fs::path& exe,std::stop_token token={}) {
+    auto processes=sharedProcesses(accounts,exe);
+    auto deadline=GetTickCount64()+20000;
+    for(DWORD pid:processes) {
+        WinHandle process(OpenProcess(SYNCHRONIZE,FALSE,pid));
+        if(!process.h){if(GetLastError()==ERROR_INVALID_PARAMETER)continue;throw std::runtime_error("Не удалось дождаться закрытия Codex. Вход не изменён.");}
+        bool requested=false;
+        while(WaitForSingleObject(process.h,50)==WAIT_TIMEOUT) {
+            if(token.stop_requested())throw std::runtime_error("Переключение отменено. Вход не изменён.");
+            if(!requested)requested=requestCodexQuit(pid);
+            if(GetTickCount64()>deadline)throw std::runtime_error("Codex ещё работает. Завершите активные задачи и закройте его через «Выход», затем повторите.");
+        }
+    }
+}
+DWORD launchSharedCodex(const SharedAccounts& accounts,const fs::path& exe) {
+    const auto existing=sharedProcesses(accounts,exe);
+    if(!existing.empty()) {
+        DWORD pid=existing.front();
+        EnumWindows([](HWND window,LPARAM parameter)->BOOL {
+            DWORD owner=0;GetWindowThreadProcessId(window,&owner);
+            wchar_t cls[128]{};GetClassNameW(window,cls,128);
+            if(owner==static_cast<DWORD>(parameter)&&wstring(cls)==L"Chrome_WidgetWin_1"){
+                focusCodexWindow(window);return FALSE;
+            }
+            return TRUE;
+        },static_cast<LPARAM>(pid));
+        return pid;
+    }
+    auto env=accounts.environment(accounts.home);vector<wstring> args;
+    if(accounts.testPaths) {
+        env[target::desktopEnvironment]=accounts.desktopData.wstring();
+        fs::create_directories(accounts.desktopData);args.push_back(L"--user-data-dir="+accounts.desktopData.wstring());
+    }
+    DWORD pid=spawn(exe,args,env);
+    WinHandle process(OpenProcess(SYNCHRONIZE,FALSE,pid));
+    if(process.h&&WaitForSingleObject(process.h,900)==WAIT_OBJECT_0) {
+        DWORD code=1;GetExitCodeProcess(process.h,&code);
+        throw std::runtime_error("Codex завершился при запуске (код "+std::to_string(code)+").");
+    }
+    return pid;
+}
+
+struct LoginBrowser {
+    WinHandle process,job;
+    void start(const Json& payload) {
+        wchar_t module[MAX_PATH]{},nodePath[MAX_PATH]{};
+        GetModuleFileNameW(nullptr,module,MAX_PATH);
+        if(!SearchPathW(nullptr,L"node.exe",nullptr,MAX_PATH,nodePath,nullptr))
+            throw std::runtime_error("Для автовхода нужен Node.js. Можно добавить аккаунт без строки и войти вручную.");
+        auto script=fs::path(module).parent_path()/L"login-helper.cjs";
+        if(!fs::exists(script))throw std::runtime_error("Рядом с EXE отсутствует login-helper.cjs.");
+        SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};WinHandle input,output,nullOutput;
+        if(!CreatePipe(&input.h,&output.h,&sa,0)||!SetHandleInformation(output.h,HANDLE_FLAG_INHERIT,0))fail("Create login input");
+        nullOutput.h=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);
+        if(nullOutput.h==INVALID_HANDLE_VALUE)fail("Create login output");
+        STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(si);si.StartupInfo.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;
+        si.StartupInfo.wShowWindow=SW_HIDE;si.StartupInfo.hStdInput=input.h;si.StartupInfo.hStdOutput=nullOutput.h;si.StartupInfo.hStdError=nullOutput.h;
+        SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,1,0,&bytes);vector<unsigned char> attrs(bytes);
+        si.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrs.data());
+        if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&bytes))fail("Create login handles");
+        HANDLE handles[]{input.h,nullOutput.h};
+        if(!UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr)){
+            auto err=GetLastError();DeleteProcThreadAttributeList(si.lpAttributeList);fail("Isolate login handles",err);
+        }
+        job.h=CreateJobObjectW(nullptr,nullptr);JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if(!job.h||!SetInformationJobObject(job.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits))){DeleteProcThreadAttributeList(si.lpAttributeList);fail("Create login job");}
+        auto command=quote(nodePath)+L" "+quote(script.wstring());PROCESS_INFORMATION pi{};
+        BOOL ok=CreateProcessW(nodePath,command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT,nullptr,script.parent_path().c_str(),&si.StartupInfo,&pi);
+        auto error=GetLastError();DeleteProcThreadAttributeList(si.lpAttributeList);if(!ok)fail("Start login browser",error);
+        process.h=pi.hProcess;WinHandle thread(pi.hThread);
+        if(!AssignProcessToJobObject(job.h,process.h)){TerminateProcess(process.h,1);fail("Isolate login browser");}
+        ResumeThread(thread.h);input.close();
+        auto bytesToWrite=payload.dump();DWORD wrote=0;
+        const auto success=WriteFile(output.h,bytesToWrite.data(),static_cast<DWORD>(bytesToWrite.size()),&wrote,nullptr);
+        SecureZeroMemory(bytesToWrite.data(),bytesToWrite.size());output.close();
+        if(!success||wrote!=bytesToWrite.size())throw std::runtime_error("Не удалось передать данные для входа.");
+    }
+};
+void signInAccount(const SharedAccounts& accounts,const Profile& profile,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
+    accounts.prepareBank(profile);
+    Rpc rpc(exe.parent_path()/L"resources"/L"codex.exe",accounts.environment(accounts.loginHome(profile)),token);
+    rpc.request(0,"initialize",{{"clientInfo",{{"name","codex_account_switch"},{"version","2.0.0"}}},{"capabilities",{{"experimentalApi",true}}}});
+    rpc.send({{"method","initialized"}});
+    auto result=rpc.request(1,"account/login/start",{{"type","chatgpt"}});
+    auto url=wide(result.at("authUrl").get<std::string>());
+    if(!url.starts_with(L"https://auth.openai.com/")&&!url.starts_with(L"https://chatgpt.com/"))
+        throw std::runtime_error("Codex вернул неизвестный адрес входа.");
+    LoginBrowser browser;
+    if(credentials.is_object()) {
+        credentials["url"]=utf8(url);browser.start(credentials);
+        for(auto key:{"password","secret"})if(credentials.contains(key)&&credentials[key].is_string()) {
+            auto& secret=credentials[key].get_ref<std::string&>();SecureZeroMemory(secret.data(),secret.size());
+        }
+        credentials.clear();
+    }else if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+        throw std::runtime_error("Не удалось открыть браузер для входа.");
+    rpc.waitForLogin(result.at("loginId").get<std::string>());
+    accounts.save(profile,readBinary(accounts.loginHome(profile)/L"auth.json"));
+}

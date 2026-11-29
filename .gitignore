@@ -1,0 +1,13 @@
+/build/
+/login-runtime/node_modules/
+*.exe
+*.obj
+*.res
+*.pdb
+*.ilk
+*.log
+*.zip
+.env*
+auth.json
+*.dpapi
+/ui-cache/
