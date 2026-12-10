@@ -65,7 +65,7 @@
     <form id="nameForm" novalidate>
       <div class="dialog-heading"><h2 id="dialogTitle">Добавить аккаунт</h2></div>
       <p id="dialogDesc">Вход в браузере. Локальные чаты сохранятся.</p>
-      <div id="credentialsRow"><label for="credentials">Данные входа</label><input id="credentials" type="password" autocomplete="off" spellcheck="false" placeholder="почта | пароль | 2FA-секрет" maxlength="4096"><small class="credentials-note">Разделители: | : ; , ---- :::: ;;;; пробел, табуляция, перенос строки. При неоднозначности — JSON: email, password, secret. Номер и SMS — вручную.</small></div>
+      <div id="credentialsRow"><label for="credentials">Данные входа</label><input id="credentials" type="password" autocomplete="off" spellcheck="false" placeholder="Логин/почта — пароль — 2FA, если есть" maxlength="4096"><small class="credentials-note">Вставьте данные: логин/почта — пароль — 2FA, если есть. Формат определится автоматически. Номер телефона нужно подтвердить вручную.</small></div>
       <label for="accountName">Имя (необязательно)</label>
       <input id="accountName" maxlength="60" placeholder="Например, Работа" autocomplete="off" aria-describedby="formError nameCount">
       <div class="field-footer"><div class="form-error" id="formError" role="alert"></div><span class="counter" id="nameCount">0 / 60</span></div>
