@@ -37,7 +37,7 @@ struct Dashboard {
         std::string active;try{active=shared.activeId();}catch(...){}
         send({{"type","state"},{"profiles",rows},{"stats",stats},{"busy",busy},{"installed",!codex.empty()},
             {"activeId",active},{"sharedHistory",true},{"needsRecovery",shared.needsRecovery()},
-            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.0.0"}});
+            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.1.0"}});
     }
     Profile profile(const std::string& id) {
         for(const auto&p:store.load())if(utf8(p.id)==id)return p;

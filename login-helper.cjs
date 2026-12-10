@@ -15,7 +15,7 @@ async function run(testPayload) {
  const data=testPayload || JSON.parse(input);input='';const url=new URL(data.url);
  if(url.protocol!=='https:'||!['auth.openai.com','chatgpt.com'].includes(url.hostname))throw Error('Invalid login origin');
  if(data.secret)totp(data.secret);
- const browser=await chromium.launch({channel:'msedge',headless:false,args:['--no-first-run']});
+ const browser=await chromium.launch({executablePath:require('path').join(__dirname,'browser','chrome-win64','chrome.exe'),headless:false,args:['--no-first-run']});
  const context=await browser.newContext();const page=await context.newPage();
  await page.goto(data.url,{waitUntil:'domcontentloaded',timeout:60000});
  const attempted=new Set();let stopped=false;const deadline=Date.now()+5*60000;

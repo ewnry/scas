@@ -24,6 +24,8 @@ $ui = [regex]::Replace($ui, '\{\{ASSET:([^}]+)\}\}', {
 })
 if ($ui.Contains('{{')) { throw 'Unresolved embedded UI resource.' }
 [IO.File]::WriteAllText((Join-Path $buildPath 'ui.bundle.html'), $ui, [Text.UTF8Encoding]::new($false))
+& python (Join-Path $sourceDirectory 'package-runtime.py') $buildPath
+if ($LASTEXITCODE -ne 0) { throw 'Embedded runtime packaging failed.' }
 $batchPath = Join-Path $buildPath 'compile.cmd'
 $batch = @"
 @echo off

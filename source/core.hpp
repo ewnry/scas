@@ -202,19 +202,19 @@ vector<wchar_t> envBlock(const Env& env) {
     }
     out.push_back(0); if(out.size()==1) out.push_back(0); return out;
 }
-DWORD spawn(const fs::path& exe,const vector<wstring>& args,const Env& env,bool wait=false) {
+DWORD spawn(const fs::path& exe,const vector<wstring>& args,const Env& env,bool wait=false,DWORD timeout=15000,bool hidden=false) {
     wstring command=quote(exe.wstring());
     for(const auto& arg:args) command+=L" "+quote(arg);
     auto block=envBlock(env);
-    STARTUPINFOW si{sizeof(si)}; si.dwFlags=STARTF_USESHOWWINDOW; si.wShowWindow=SW_SHOWNORMAL;
+    STARTUPINFOW si{sizeof(si)}; si.dwFlags=STARTF_USESHOWWINDOW; si.wShowWindow=hidden?SW_HIDE:SW_SHOWNORMAL;
     PROCESS_INFORMATION pi{};
-    if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_UNICODE_ENVIRONMENT,
+    if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_UNICODE_ENVIRONMENT|(hidden?CREATE_NO_WINDOW:0),
                        block.data(),exe.parent_path().c_str(),&si,&pi)) fail("Start Codex");
     CloseHandle(pi.hThread);
     DWORD pid=pi.dwProcessId;
     if(wait) {
-        DWORD result=WaitForSingleObject(pi.hProcess,15000);
-        if(result!=WAIT_OBJECT_0) {CloseHandle(pi.hProcess);throw std::runtime_error("Child did not finish within 15 seconds");}
+        DWORD result=WaitForSingleObject(pi.hProcess,timeout);
+        if(result!=WAIT_OBJECT_0) {CloseHandle(pi.hProcess);throw std::runtime_error("Child did not finish in time");}
         DWORD code=1;GetExitCodeProcess(pi.hProcess,&code);CloseHandle(pi.hProcess);
         if(code!=0) throw std::runtime_error("Child returned "+std::to_string(code));
     } else CloseHandle(pi.hProcess);

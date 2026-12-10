@@ -151,12 +151,32 @@ DWORD launchSharedCodex(const SharedAccounts& accounts,const fs::path& exe) {
 struct LoginBrowser {
     WinHandle process,job;
     void start(const Json& payload) {
-        wchar_t module[MAX_PATH]{},nodePath[MAX_PATH]{};
-        GetModuleFileNameW(nullptr,module,MAX_PATH);
-        if(!SearchPathW(nullptr,L"node.exe",nullptr,MAX_PATH,nodePath,nullptr))
-            throw std::runtime_error("Для автовхода нужен Node.js. Можно добавить аккаунт без строки и войти вручную.");
-        auto script=fs::path(module).parent_path()/L"login-helper.cjs";
-        if(!fs::exists(script))throw std::runtime_error("Рядом с EXE отсутствует login-helper.cjs.");
+        auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(102),RT_RCDATA);
+        if(!resource)throw std::runtime_error("Встроенный автовход отсутствует.");
+        auto resourceSize=SizeofResource(nullptr,resource);auto loaded=LoadResource(nullptr,resource);
+        auto payloadBytes=static_cast<const char*>(LockResource(loaded));
+        auto fingerprintResource=FindResourceW(nullptr,MAKEINTRESOURCEW(103),RT_RCDATA);
+        if(!fingerprintResource)throw std::runtime_error("Отсутствует версия встроенного автовхода.");
+        auto fingerprintData=static_cast<const char*>(LockResource(LoadResource(nullptr,fingerprintResource)));
+        std::string fingerprint(fingerprintData,SizeofResource(nullptr,fingerprintResource));
+        if(fingerprint.size()!=64||fingerprint.find_first_not_of("0123456789abcdef")!=std::string::npos)throw std::runtime_error("Повреждена версия автовхода.");
+        auto runtime=fs::path(knownFolder(FOLDERID_LocalAppData))/L"SCAS"/L"runtime"/wide(fingerprint);
+        auto node=runtime/L"node.exe",script=runtime/L"login-helper.cjs";
+        auto marker=runtime/L"ready.txt";
+        if(!fs::exists(marker)||!fs::exists(node)||!fs::exists(script)||!fs::exists(runtime/L"browser"/L"chrome-win64"/L"chrome.exe")) {
+            fs::create_directories(runtime);auto archive=runtime/L"runtime.zip";
+            writeBinary(archive,std::string(payloadBytes,payloadBytes+resourceSize));
+            wchar_t windows[MAX_PATH]{};GetWindowsDirectoryW(windows,MAX_PATH);
+            auto powershell=fs::path(windows)/L"System32"/L"WindowsPowerShell"/L"v1.0"/L"powershell.exe";
+            auto literal=[](const wstring& text){wstring out=L"'";for(auto c:text){out+=c;if(c==L'\'')out+=c;}return out+L"'";};
+            auto extractionScript=runtime/L"extract.ps1";
+            auto command=L"$ErrorActionPreference='Stop'\r\ntry { Add-Type -AssemblyName System.IO.Compression.FileSystem; $root="+literal(runtime.wstring()+L"\\")+L"; $zip=[IO.Compression.ZipFile]::OpenRead("+literal(archive.wstring())+L"); try { foreach($entry in $zip.Entries) { $target=[IO.Path]::GetFullPath([IO.Path]::Combine($root,$entry.FullName)); if(-not $target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw 'Invalid archive path'}; if($entry.Name -eq ''){[IO.Directory]::CreateDirectory($target) | Out-Null} else {[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null; [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$target,$true)} } } finally {$zip.Dispose()} } catch { $_ | Out-String | Set-Content -LiteralPath "+literal((runtime/L"extraction-error.txt").wstring())+L"; exit 1 }";
+            writeText(extractionScript,command);
+            spawn(powershell,{L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-File",extractionScript.wstring()},launchEnv(Store{},Profile{L"default",L""}),true,300000,true);
+            if(!fs::exists(node)||!fs::exists(script)||!fs::exists(runtime/L"browser"/L"chrome-win64"/L"chrome.exe"))throw std::runtime_error("Не удалось распаковать встроенный автовход.");
+            writeText(marker,L"ready");fs::remove(archive);
+        }
+        auto nodePath=node.c_str();
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};WinHandle input,output,nullOutput;
         if(!CreatePipe(&input.h,&output.h,&sa,0)||!SetHandleInformation(output.h,HANDLE_FLAG_INHERIT,0))fail("Create login input");
         nullOutput.h=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);

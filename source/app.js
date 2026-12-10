@@ -1,4 +1,21 @@
 'use strict';
+
+function parseCredentials(raw) {
+ const text=raw.trim();const valid=v=>typeof v==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+ if(text.startsWith('{')){let v;try{v=JSON.parse(text);}catch{throw Error('Некорректный JSON');}const email=v.email||v.login,password=v.password||v.pass,secret=v.secret||v.totp||v['2fa']||'';if(!valid(email)||typeof password!=='string'||!password||typeof secret!=='string')throw Error('Нужны email, password и необязательный secret');return {email,password,secret};}
+ const results=[];
+ for(const delimiter of [/\r?\n/,/\t/,/\s*\|+\s*/,/\s*;+\s*/,/\s*:+\s*/,/\s*,+\s*/,/\s*-{2,}\s*/,/\s*={2,}\s*/,/\s+—\s+/,/\s+-\s+/,/\s+/]){
+  const parts=text.split(delimiter).map(v=>v.trim());if(![2,3].includes(parts.length)||parts.some(v=>!v))continue;
+  const emails=parts.map((v,i)=>valid(v)?i:-1).filter(i=>i>=0);if(emails.length!==1)continue;
+  const email=parts.splice(emails[0],1)[0];
+  if(parts.length===1){results.push({email,password:parts[0],secret:''});continue;}
+  const secrets=parts.map((v,i)=>/^[A-Z2-7]{16,}={0,6}$/i.test(v.replace(/\s/g,''))?i:-1).filter(i=>i>=0);if(secrets.length!==1)continue;
+  const secret=parts.splice(secrets[0],1)[0];results.push({email,password:parts[0],secret});
+ }
+ const unique=[...new Map(results.map(v=>[JSON.stringify(v),v])).values()];
+ if(unique.length!==1)throw Error('Неоднозначные поля. Используйте JSON с email, password, secret.');return unique[0];
+}
+
 const $ = selector => document.querySelector(selector);
 const icon = name => `<i class="i" data-icon="${name}" aria-hidden="true"></i>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -351,6 +368,12 @@ $('#bucketSelect').onchange = event => { bucketSelection.set(selected, event.tar
 $('#refreshBtn').onclick = () => send('refresh');
 $('#search').oninput = renderAccounts;
 $('#clearSearch').onclick = $('#resetSearch').onclick = clearSearch;
+$('#credentials').addEventListener('paste', event => {
+  const pasted = event.clipboardData?.getData('text');
+  if (!pasted || !/[\r\n\t]/.test(pasted)) return;
+  try { const parsed = parseCredentials(pasted); event.preventDefault(); $('#credentials').value = JSON.stringify(parsed); }
+  catch { event.preventDefault(); setText($('#formError'), 'Не удалось распознать поля. Используйте JSON с email, password, secret.'); }
+});
 $('#accountName').oninput = () => {
   setText($('#nameCount'), `${$('#accountName').value.length} / 60`);
   if ($('#accountName').getAttribute('aria-invalid') === 'true') { $('#accountName').setAttribute('aria-invalid','false'); setText($('#formError'),''); }
@@ -364,11 +387,8 @@ $('#nameForm').onsubmit = event => {
   event.preventDefault(); if (pending) return;
   let credentials;
   if (formMode === 'add' && $('#credentials').value.trim()) {
-    const parts = $('#credentials').value.split('|').map(part => part.trim());
-    if (parts.length < 2 || parts.length > 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parts[0]) || !parts[1] || (parts[2] && !/^[A-Z2-7\s=-]+$/i.test(parts[2]))) {
-      setText($('#formError'), 'Формат: почта | пароль | 2FA-секрет (необязательно)'); return;
-    }
-    credentials = {email:parts[0], password:parts[1], secret:parts[2] || ''};
+    try { credentials = parseCredentials($('#credentials').value); }
+    catch (error) { setText($('#formError'), error.message); return; }
   }
   const name = $('#accountName').value.trim() || credentials?.email || '';
   if (!name || name.length > 60 || /[\x00-\x1f]/.test(name)) {

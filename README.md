@@ -44,7 +44,7 @@
 3. Запустите **SCAS.exe**, добавьте аккаунт и нажмите **«Переключить»**.
 
 > [!NOTE]
-> Нужны установленный **Codex** и **Microsoft Edge WebView2 Runtime**. Для автовхода дополнительно нужны **Node.js 20+** и **Edge**. Сохраняйте `login-helper.cjs` и `login-runtime` рядом с EXE.
+> Нужны установленный **Codex** и **Microsoft Edge WebView2 Runtime**. Автовход, Node.js, Playwright и Chromium встроены в EXE. Компоненты автоматически распаковываются в `%LOCALAPPDATA%\SCAS\runtime`. Файлы рядом и установка Node.js/Edge не нужны.
 
 Локальные чаты и проекты остаются общими. Облачные данные зависят от выбранного аккаунта. Существующие профили старого переключателя подхватываются автоматически.
 
@@ -56,7 +56,7 @@
 - **Настройки** — светлая/тёмная тема, скрытие почты, автообновление.
 - **Сбросы** — доступное число banked-сбросов из ответа Codex. `—` означает, что сервер не предоставил число. Применение сбросов не выполняется.
 
-При добавлении можно вставить `email | password` или `email | password | TOTP-secret`. Имя необязательно. Пустое поле данных открывает обычный ручной вход. Номер, SMS, подтверждение почты и CAPTCHA проходятся вручную в окне браузера. Автовход рассчитан на аккаунты с почтой и паролем; формы провайдеров Google/Apple/Microsoft требуют ручного входа.
+При добавлении можно вставить `email | password`, `email----password----TOTP-secret` или строку с `:`, `;`, `,`, табуляцией, переносами строк и повторяющимися разделителями. Поля распознаются по содержимому. Для неоднозначных данных или пароля с разделителями используйте JSON: `{"email":"mail@example.com","password":"your password","secret":""}`. Имя необязательно. Пустое поле данных открывает обычный ручной вход. Номер, SMS, подтверждение почты и CAPTCHA проходятся вручную в окне браузера. Автовход рассчитан на аккаунты с почтой и паролем; формы провайдеров Google/Apple/Microsoft требуют ручного входа.
 
 Пароли и TOTP-секреты не записываются в настройки: они передаются браузерному помощнику через локальный pipe. Сохранённые входы защищены Windows DPAPI. Данные совместимости хранятся в `%LOCALAPPDATA%\CodexAccountSwitch`; проекты и история не публикуются вместе с приложением.
 
@@ -65,8 +65,11 @@
 Windows x64, Visual Studio C++ Build Tools и Windows SDK:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File source\build.ps1
 npm install --prefix login-runtime --omit=dev
+# Только для подготовки сборки:
+$env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\build\embedded-browser"
+node login-runtime/node_modules/playwright/cli.js install chromium
+powershell -NoProfile -ExecutionPolicy Bypass -File source\build.ps1
 ```
 
 Результат — `SCAS.exe` в корне проекта. Сборка использует оптимизацию размера и удаление неиспользуемого кода. WebView2 SDK и nlohmann/json находятся в `source/vendor` вместе с уведомлениями поставщиков. Иконки интерфейса — SVG в `source/assets`.
