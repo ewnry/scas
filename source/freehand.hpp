@@ -36,6 +36,49 @@ struct FreehandAccounts {
   auto value=read();auto id=utf8(profile.id);if(!value["accounts"].contains(id))throw std::runtime_error("Аккаунт Freehand удалён.");const auto& account=value["accounts"][id];
   return {{"id",id},{"state",account.value("plan_usage",false)&&!account.value("refresh_token",std::string()).empty()?"ready":"signedOut"},{"account",{{"type","chatgpt"},{"email",account.value("email",std::string())},{"planType","unknown"}}},{"buckets",Json::array()},{"limitError","Freehand не предоставляет здесь лимиты и banked-сбросы."}};
  }
+ static Json tokenClaims(std::string token){
+  auto first=token.find('.');if(first==std::string::npos)return Json::object();auto last=token.find('.',first+1);if(last==std::string::npos)return Json::object();auto value=token.substr(first+1,last-first-1);
+  std::replace(value.begin(),value.end(),'-','+');std::replace(value.begin(),value.end(),'_','/');while(value.size()%4)value+='=';DWORD length=0;
+  if(!CryptStringToBinaryA(value.c_str(),static_cast<DWORD>(value.size()),CRYPT_STRING_BASE64,nullptr,&length,nullptr,nullptr))return Json::object();
+  std::string bytes(length,'\0');if(!CryptStringToBinaryA(value.c_str(),static_cast<DWORD>(value.size()),CRYPT_STRING_BASE64,reinterpret_cast<BYTE*>(bytes.data()),&length,nullptr,nullptr))return Json::object();
+  auto claims=Json::parse(bytes,nullptr,false);return claims.is_object()?claims:Json::object();
+ }
+ static bool sameIdentity(const Json& first,const Json& second){
+  auto subject=first.value("sub",std::string()),issuer=first.value("iss",std::string());
+  if(issuer.empty()||second.value("iss",std::string())!=issuer)return false;
+  const auto left=first.value("https://api.openai.com/auth",Json::object()),right=second.value("https://api.openai.com/auth",Json::object());
+  if(left.is_object()&&right.is_object()){
+   auto leftId=left.value("chatgpt_account_id",std::string()),rightId=right.value("chatgpt_account_id",std::string());
+   if(!leftId.empty()&&!rightId.empty()&&leftId!=rightId)return false;
+  }
+  if(!subject.empty()&&second.value("sub",std::string())==subject)return true;
+  if(first.value("email_verified",Json(false))!=true||second.value("email_verified",Json(false))!=true)return false;
+  auto email=first.value("email",std::string()),other=second.value("email",std::string());
+  if(email.empty()||other.empty())return false;
+  std::transform(email.begin(),email.end(),email.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+  std::transform(other.begin(),other.end(),other.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+  return email==other;
+ }
+ Json queryLimits(const Profile& profile,const SharedAccounts& codexAccounts,const fs::path& codexExe,std::stop_token stop)const {
+  auto output=query(profile);if(codexExe.empty())return output;
+  auto identity=tokenClaims(read()["accounts"][utf8(profile.id)].value("id_token",std::string()));
+  auto active=codexAccounts.activeId();
+  for(const auto& codexProfile:store.load()){
+   if(stop.stop_requested())return output;
+   try{
+    auto saved=utf8(codexProfile.id)==active?readBinary(codexAccounts.home/L"auth.json"):codexAccounts.saved(codexProfile);
+    auto credentials=Json::parse(saved);auto claims=tokenClaims(credentials.at("tokens").value("id_token",std::string()));
+    if(!sameIdentity(identity,claims))continue;
+    auto limits=codexAccounts.query(codexProfile,codexExe,stop);
+    if(limits.value("state",std::string())!="ready")continue;
+    output["buckets"]=limits.value("buckets",Json::array());output["resetCredits"]=limits.value("resetCredits",Json::object());output["account"]["planType"]=limits.value("account",Json::object()).value("planType",Json("unknown"));
+    if(limits.contains("updatedAt"))output["updatedAt"]=limits["updatedAt"];
+    if(limits.contains("limitError"))output["limitError"]=limits["limitError"];else output.erase("limitError");
+    output["limitsSource"]="sharedAccount";return output;
+   }catch(...){if(stop.stop_requested())return output;}
+  }
+  output["limitError"]="Чтобы видеть общие лимиты, войдите в этот же аккаунт в режиме Codex.";return output;
+ }
  SharedAccounts runtime()const{return {store,home,fs::path(knownFolder(FOLDERID_RoamingAppData))/L"Freehand (Unofficial Windows)",false};}
  void close(std::stop_token stop)const {
   closeSharedCodex(runtime(),exe,stop);
@@ -46,10 +89,27 @@ struct FreehandAccounts {
  void launch()const {launchSharedCodex(runtime(),exe);}
  void select(const Profile& profile)const {auto value=read();auto id=utf8(profile.id);if(!value["accounts"].contains(id))throw std::runtime_error("Аккаунт Freehand не найден.");value["active"]=id;writeBinary(authFile(),value.dump(1));}
  void remove(const Profile& profile)const {auto value=read();auto id=utf8(profile.id);if(value.value("active",Json())==id)throw std::runtime_error("Сначала переключитесь на другой аккаунт.");if(!value["accounts"].contains(id))throw std::runtime_error("Аккаунт Freehand не найден.");value["accounts"].erase(id);writeBinary(authFile(),value.dump(1));auto labels=names();labels.erase(id);writeBinary(store.root/L"freehand-names.json",labels.dump());}
+ Profile waitForLoginReceipt(const fs::path& receiptFile,HANDLE process,const wstring& name,std::stop_token stop)const {
+  auto deadline=GetTickCount64()+600000;
+  for(;;){
+   if(fs::exists(receiptFile)){
+    auto result=Json::parse(readBinary(receiptFile));
+    if(result.value("status",std::string())=="error")throw std::runtime_error(result.value("message",std::string("Вход Freehand не завершён.")));
+    if(result.value("status",std::string())=="complete"){
+     auto subject=result.at("subject").get<std::string>();
+     auto saved=read();if(!saved["accounts"].contains(subject)||saved["accounts"][subject].value("refresh_token",std::string()).empty())throw std::runtime_error("Вход Freehand не сохранился.");
+     auto account=profile(subject);rename(account,name);account.name=name;return account;
+    }
+   }
+   if(stop.stop_requested())throw std::runtime_error("Вход Freehand отменён.");
+   if(WaitForSingleObject(process,100)==WAIT_OBJECT_0){if(fs::exists(receiptFile))continue;throw std::runtime_error("Вход Freehand не завершён. Повторите вход.");}
+   if(GetTickCount64()>deadline)throw std::runtime_error("Время входа Freehand истекло.");
+  }
+ }
  Profile signIn(const wstring& name,Json credentials,std::stop_token stop)const {
-  credentials["target"]="freehand";credentials["home"]=utf8(home.wstring());LoginBrowser browser;browser.start(credentials);
+  struct Receipt {fs::path file;~Receipt(){std::error_code error;fs::remove(file,error);}} receipt{store.root/(L"freehand-login-"+newId()+L".json")};
+  credentials["target"]="freehand";credentials["home"]=utf8(home.wstring());credentials["resultPath"]=utf8(receipt.file.wstring());LoginBrowser browser;browser.start(credentials);
   for(auto key:{"password","secret"})if(credentials.contains(key)&&credentials[key].is_string()){auto& secret=credentials[key].get_ref<std::string&>();SecureZeroMemory(secret.data(),secret.size());}credentials.clear();
-  while(WaitForSingleObject(browser.process.h,100)==WAIT_TIMEOUT)if(stop.stop_requested())throw std::runtime_error("Вход Freehand отменён.");
-  DWORD code=1;GetExitCodeProcess(browser.process.h,&code);if(code!=0)throw std::runtime_error("Вход Freehand не завершён. Повторите вход.");auto account=profile(activeId());rename(account,name);account.name=name;return account;
+  return waitForLoginReceipt(receipt.file,browser.process.h,name,stop);
  }
 };

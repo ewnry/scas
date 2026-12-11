@@ -19,7 +19,7 @@ struct ComScope {
     ~ComScope(){if(SUCCEEDED(result))CoUninitialize();}
 };
 struct VariantScope { VARIANT value;VariantScope(){VariantInit(&value);}~VariantScope(){VariantClear(&value);} };
-vector<DWORD> sharedProcesses(const SharedAccounts& accounts,const fs::path& exe,Json* diagnostic=nullptr) {
+vector<DWORD> sharedProcesses(const SharedAccounts& accounts,const fs::path& exe,Json* diagnostic=nullptr,bool interactiveOnly=false) {
     using Microsoft::WRL::ComPtr;
     ComScope com;
     ComPtr<IWbemLocator> locator;
@@ -50,6 +50,7 @@ vector<DWORD> sharedProcesses(const SharedAccounts& accounts,const fs::path& exe
         bool child=false;fs::path dataPath;
         for(int n=1;n<argc;++n) {
             wstring arg=argv[n];if(arg.starts_with(L"--type="))child=true;
+            if(interactiveOnly&&(arg==L"app-server"||arg==L"login"||arg==L"--version"))child=true;
             if(arg.starts_with(L"--user-data-dir="))dataPath=arg.substr(16);
             else if(arg==L"--user-data-dir"&&n+1<argc)dataPath=argv[++n];
         }
@@ -208,7 +209,7 @@ struct LoginBrowser {
 };
 void signInAccount(const SharedAccounts& accounts,const Profile& profile,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
     accounts.prepareBank(profile);
-    Rpc rpc(exe.parent_path()/L"resources"/L"codex.exe",accounts.environment(accounts.loginHome(profile)),token);
+    Rpc rpc(accountReaderExe(exe),accounts.environment(accounts.loginHome(profile)),token);
     rpc.request(0,"initialize",{{"clientInfo",{{"name","codex_account_switch"},{"version","2.0.0"}}},{"capabilities",{{"experimentalApi",true}}}});
     rpc.send({{"method","initialized"}});
     auto result=rpc.request(1,"account/login/start",{{"type","chatgpt"}});
@@ -226,4 +227,38 @@ void signInAccount(const SharedAccounts& accounts,const Profile& profile,const f
         throw std::runtime_error("Не удалось открыть браузер для входа.");
     rpc.waitForLogin(result.at("loginId").get<std::string>());
     accounts.save(profile,readBinary(accounts.loginHome(profile)/L"auth.json"));
+}
+
+fs::path findCodexCli(const fs::path& desktop){
+    wchar_t result[32768]{};
+    auto length=SearchPathW(nullptr,L"codex.exe",nullptr,32768,result,nullptr);
+    if(length>0&&length<32768&&fs::is_regular_file(result))return result;
+    auto wrapperLength=SearchPathW(nullptr,L"codex.cmd",nullptr,32768,result,nullptr);
+    if(wrapperLength>0&&wrapperLength<32768){
+        auto prefix=fs::path(result).parent_path()/L"node_modules"/L"@openai";
+        for(const auto& arch:{wstring(L"x86_64-pc-windows-msvc"),wstring(L"aarch64-pc-windows-msvc")}){
+            auto legacy=prefix/L"codex"/L"vendor"/arch/L"codex"/L"codex.exe";if(fs::is_regular_file(legacy))return legacy;
+            for(const auto& platform:{wstring(L"codex-win32-x64"),wstring(L"codex-win32-arm64")}){
+                auto nested=prefix/L"codex"/L"node_modules"/L"@openai"/platform/L"vendor"/arch/L"codex"/L"codex.exe";if(fs::is_regular_file(nested))return nested;
+                auto sibling=prefix/platform/L"vendor"/arch/L"codex"/L"codex.exe";if(fs::is_regular_file(sibling))return sibling;
+            }
+        }
+    }
+    if(!desktop.empty()){auto bundled=desktop.parent_path()/L"resources"/L"codex.exe";if(fs::is_regular_file(bundled))return bundled;}
+    return {};
+}
+void requireIdleCodexCli(const SharedAccounts& accounts,const fs::path& cli,const fs::path& desktop){
+    vector<fs::path> binaries;if(!cli.empty())binaries.push_back(cli);
+    if(!desktop.empty()){auto core=desktop.parent_path()/L"resources"/L"codex.exe";if(fs::exists(core)&&std::find(binaries.begin(),binaries.end(),core)==binaries.end())binaries.push_back(core);}
+    for(const auto& binary:binaries)if(!sharedProcesses(accounts,binary,nullptr,true).empty())throw std::runtime_error("Завершите активные сессии Codex CLI перед сменой общего аккаунта.");
+}
+DWORD launchCodexCli(const SharedAccounts& accounts,const fs::path& cli){
+    if(cli.empty())throw std::runtime_error("Codex CLI не найден.");
+    auto env=accounts.environment(accounts.home);auto block=envBlock(env);auto command=quote(cli.wstring());
+    STARTUPINFOW startup{sizeof(startup)};startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_SHOWNORMAL;
+    PROCESS_INFORMATION process{};auto cwd=fs::path(knownFolder(FOLDERID_Profile));
+    if(!CreateProcessW(cli.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE|CREATE_UNICODE_ENVIRONMENT,block.data(),cwd.c_str(),&startup,&process))fail("Start Codex CLI");
+    CloseHandle(process.hThread);WinHandle handle(process.hProcess);
+    if(WaitForSingleObject(handle.h,500)==WAIT_OBJECT_0){DWORD code=0;GetExitCodeProcess(handle.h,&code);if(code!=0)throw std::runtime_error("Codex CLI завершился при запуске (код "+std::to_string(code)+").");}
+    return process.dwProcessId;
 }

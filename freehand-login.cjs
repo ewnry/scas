@@ -30,8 +30,9 @@ async function beginLogin(data,options={}){
    const record=load(authFile);record.accounts||={};const scopes=String(token.scope||'').split(/\s+/).filter(Boolean);
    if(!scopes.includes('chatgpt.tokens.use.direct'))throw Error('Не предоставлен доступ к подписке ChatGPT для Freehand');
    record.accounts[identity.sub]={...(record.accounts[identity.sub]||{}),subject:identity.sub,email:identity.email||'',issuer:identity.iss,client_id:clientId,ext_agent_host_id:hostId,access_token:token.access_token,refresh_token:token.refresh_token,id_token:token.id_token,token_type:token.token_type||'Bearer',expires_at:Date.now()/1000+Number(token.expires_in),scopes,plan_usage:true,saved_at:new Date().toISOString()};record.active=identity.sub;save(authFile,record);
+   if(data.resultPath)save(data.resultPath,{status:"complete",subject:identity.sub});
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<meta charset="utf-8"><p>Вход выполнен. Можно вернуться в SCAS.</p>');session.finished=true;clearTimeout(timer);server.close();resolveCompletion();
-  }catch(e){res.writeHead(400);res.end('Freehand login failed. Return to SCAS.');session.error=e;session.finished=true;clearTimeout(timer);server.close();rejectCompletion(e);}
+  }catch(e){res.writeHead(400);res.end('Freehand login failed. Return to SCAS.');if(data.resultPath)try{save(data.resultPath,{status:"error",message:e.message});}catch{}session.error=e;session.finished=true;clearTimeout(timer);server.close();rejectCompletion(e);}
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(options.port||0,'127.0.0.1',resolve);});
  const redirectUri='http://127.0.0.1:'+server.address().port+'/auth/callback';

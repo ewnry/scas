@@ -123,11 +123,17 @@ Json cleanBucket(const Json& bucket) {
     out["credits"]=fields(bucket.value("credits",Json()),{"hasCredits","unlimited","balance"});
     return out;
 }
+fs::path accountReaderExe(const fs::path& executable){
+    auto bundled=executable.parent_path()/L"resources"/L"codex.exe";
+    if(fs::is_regular_file(bundled))return bundled;
+    if(executable.filename()==L"codex.exe"&&fs::is_regular_file(executable))return executable;
+    throw std::runtime_error("Codex app-server не найден.");
+}
 Json queryAccountAt(const fs::path& home,const Profile& profile,const fs::path& desktop,std::stop_token token={}) {
     Json out={{"id",utf8(profile.id)},{"state","signedOut"},{"buckets",Json::array()}};
     // New profiles have no credentials until the user signs in inside Codex.
     if(!fs::exists(home/L"auth.json"))return out;
-    fs::path core=desktop.parent_path()/L"resources"/L"codex.exe";
+    fs::path core=accountReaderExe(desktop);
     if(!fs::exists(core))throw std::runtime_error("Исполняемый файл Codex app-server не найден.");
     auto env=launchEnv(Store{},Profile{L"default",L""});env[target::homeEnvironment]=home.wstring();
     Rpc rpc(core,env,token);

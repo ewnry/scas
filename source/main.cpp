@@ -24,7 +24,7 @@ wstring htmlResource(HINSTANCE instance) {
     return wide(std::string(p,p+SizeofResource(instance,r)));
 }
 struct Dashboard {
-    HINSTANCE instance{};HWND window{};Store store;SharedAccounts shared;FreehandAccounts freehand;std::string target="codex",initialTarget;fs::path codex,shot;
+    HINSTANCE instance{};HWND window{};Store store;SharedAccounts shared;FreehandAccounts freehand;std::string target="codex",initialTarget;fs::path codex,cli,shot;
     ComPtr<ICoreWebView2Controller> controller;ComPtr<ICoreWebView2> web;ComPtr<ICoreWebView2Environment> environment;
     std::jthread worker,actionWorker;
     bool busy=false,closing=false,privateShot=false,refreshQueued=false,actionBusy=false;
@@ -35,9 +35,9 @@ struct Dashboard {
         lastStateTick=GetTickCount64();
         Json rows=Json::array();for(const auto&p:(target=="freehand"?freehand.load():store.load()))rows.push_back({{"id",utf8(p.id)},{"name",utf8(p.name)},{"primary",p.primary()}});
         std::string active;try{active=target=="freehand"?freehand.activeId():shared.activeId();}catch(...){}
-        send({{"type","state"},{"profiles",rows},{"stats",stats},{"busy",busy},{"installed",target=="freehand"?!freehand.exe.empty():!codex.empty()},{"target",target},{"targetLabel",target=="freehand"?"Freehand":"Codex"},{"installationError",target=="freehand"?freehand.detectionError:codex.empty()?"Codex не установлен.":""},{"freehandPortVerified",!freehand.exe.empty()},
-            {"activeId",active},{"sharedHistory",true},{"needsRecovery",target=="codex"&&shared.needsRecovery()},
-            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.2.0"}});
+        send({{"type","state"},{"profiles",rows},{"stats",stats},{"busy",busy},{"installed",target=="freehand"?!freehand.exe.empty():target=="codex-cli"?!cli.empty():!codex.empty()},{"target",target},{"targetLabel",target=="freehand"?"Freehand":target=="codex-cli"?"Codex CLI":"Codex"},{"installationError",target=="freehand"?freehand.detectionError:target=="codex-cli"&&cli.empty()?"Codex CLI не найден. Установите CLI или приложение Codex.":target=="codex"&&codex.empty()?"Codex не установлен.":""},{"freehandPortVerified",!freehand.exe.empty()},
+            {"activeId",active},{"sharedHistory",true},{"needsRecovery",target!="freehand"&&shared.needsRecovery()},
+            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.3.0"}});
     }
     Profile profile(const std::string& id) {
         if(target=="freehand")return freehand.profile(id);
@@ -47,13 +47,23 @@ struct Dashboard {
     void refresh() {
         if(closing)return;
         if(target=="freehand"){
-            if(actionBusy){refreshQueued=true;return;}stats=Json::object();
-            for(const auto& p:freehand.load())stats[utf8(p.id)]=freehand.query(p);busy=false;state();return;
+            if(actionBusy||busy){refreshQueued=true;return;}
+            if(worker.joinable())worker.join();busy=true;state();
+            auto accounts=freehand;auto codexAccounts=shared;auto codexExe=codex.empty()?cli:codex;HWND h=window;
+            worker=std::jthread([accounts,codexAccounts,codexExe,h](std::stop_token stop){
+                for(const auto& profile:accounts.load()){
+                    if(stop.stop_requested())break;Json value;
+                    try{value=accounts.queryLimits(profile,codexAccounts,codexExe,stop);}catch(const std::exception& e){value={{"id",utf8(profile.id)},{"state","error"},{"error",e.what()}};}
+                    if(stop.stop_requested())break;auto* event=new Json({{"type","account"},{"data",value}});if(!PostMessageW(h,resultMessage,0,reinterpret_cast<LPARAM>(event)))delete event;
+                }
+                auto* done=new Json({{"type","complete"}});if(!PostMessageW(h,resultMessage,0,reinterpret_cast<LPARAM>(done)))delete done;
+            });return;
         }
-        if(codex.empty())return;
+        auto reader=target=="codex-cli"&&codex.empty()?cli:codex;
+        if(reader.empty())return;
         if(busy||actionBusy){refreshQueued=true;return;}
         if(worker.joinable())worker.join();
-        busy=true;state();auto profiles=store.load();auto data=shared;auto exe=codex;HWND h=window;
+        busy=true;state();auto profiles=store.load();auto data=shared;auto exe=reader;HWND h=window;
         worker=std::jthread([profiles,data,exe,h](std::stop_token stop){
             for(const auto&p:profiles) {
                 if(stop.stop_requested())break;
@@ -68,7 +78,7 @@ struct Dashboard {
         });
     }
     void setTarget(const std::string& value){
-        if(value!="codex"&&value!="freehand")throw std::runtime_error("Неизвестное приложение.");
+        if(value!="codex"&&value!="freehand"&&value!="codex-cli")throw std::runtime_error("Неизвестное приложение.");
         if(actionBusy)throw std::runtime_error("Дождитесь завершения действия.");
         if(worker.joinable()){worker.request_stop();worker.join();}
         MSG queued{};while(PeekMessageW(&queued,window,resultMessage,resultMessage,PM_REMOVE))delete reinterpret_cast<Json*>(queued.lParam);
@@ -83,6 +93,7 @@ struct Dashboard {
         wstring name;if(action=="add"||action=="rename")name=validName(wide(m.at("name").get<std::string>()));
         if(actionWorker.joinable())actionWorker.join();auto accounts=freehand;HWND h=window;auto credentials=m.value("credentials",Json::object());
         if(!credentials.is_object())throw std::runtime_error("Неверные данные входа.");
+        if(worker.joinable()){worker.request_stop();worker.join();}busy=false;
         actionBusy=true;state();
         actionWorker=std::jthread([accounts,h,action,request,account,name,credentials](std::stop_token stop)mutable{
             Json result={{"type","actionResult"},{"action",action},{"requestId",request},{"ok",false}};
@@ -116,13 +127,13 @@ struct Dashboard {
         if(action!="add"&&action!="recover")p=profile(m.at("id").get<std::string>());
         wstring name;
         if(action=="add"||action=="rename")name=validName(wide(m.at("name").get<std::string>()));
-        if((action=="open"||action=="add"||action=="recover")&&codex.empty())throw std::runtime_error("Приложение Codex не найдено.");
+        if((action=="open"||action=="add"||action=="recover")&&(target=="codex-cli"?cli.empty():codex.empty()))throw std::runtime_error("Приложение Codex не найдено.");
         if(actionWorker.joinable())actionWorker.join();
         auto credentials=m.value("credentials",Json());
         if(!credentials.is_null()&&(!credentials.is_object()||!credentials.contains("email")||!credentials.contains("password")||!credentials["email"].is_string()||!credentials["password"].is_string()))throw std::runtime_error("Неверный формат данных входа.");
         actionBusy=true;if(worker.joinable()){worker.request_stop();worker.join();}busy=false;state();
-        auto data=store;auto accounts=shared;auto exe=codex;HWND h=window;
-        actionWorker=std::jthread([data,accounts,exe,h,action,request,p,name,credentials](std::stop_token stop) mutable {
+        auto data=store;auto accounts=shared;auto exe=codex.empty()?cli:codex;auto desktopExe=codex;auto cliExe=cli;const bool useCli=target=="codex-cli";HWND h=window;
+        actionWorker=std::jthread([data,accounts,exe,desktopExe,cliExe,useCli,h,action,request,p,name,credentials](std::stop_token stop) mutable {
             Json result={{"type","actionResult"},{"action",action},{"requestId",request},{"ok",false}};
             auto progress=[&](const char* message,bool cancellable=true){auto* event=new Json({{"type","actionProgress"},{"requestId",request},{"message",message},{"cancellable",cancellable}});if(!PostMessageW(h,progressMessage,0,reinterpret_cast<LPARAM>(event)))delete event;};
             bool created=false;
@@ -132,9 +143,9 @@ struct Dashboard {
                 else if(action=="rename")data.rename(target,name);
                 else if(action=="remove"){progress("Удаляем из списка…",false);accounts.remove(target);}
                 result["id"]=utf8(target.id);result["name"]=utf8(action=="rename"?name:target.name);
-                auto close=[&]{progress("Закрываем Codex…");closeSharedCodex(accounts,exe,stop);};
-                auto launch=[&]{progress("Открываем Codex…",false);launchSharedCodex(accounts,exe);};
-                if(action=="recover"){progress("Восстанавливаем вход…",false);accounts.recover([&]{closeSharedCodex(accounts,exe);},launch);}
+                auto close=[&]{progress("Подготавливаем общий вход Codex…");requireIdleCodexCli(accounts,cliExe,desktopExe);if(!desktopExe.empty())closeSharedCodex(accounts,desktopExe,stop);};
+                auto launch=[&]{progress(useCli?"Открываем Codex CLI…":"Открываем Codex…",false);if(useCli)launchCodexCli(accounts,cliExe);else launchSharedCodex(accounts,desktopExe);};
+                if(action=="recover"){progress("Восстанавливаем вход…",false);accounts.recover(close,launch);}
                 if(action=="open"||action=="add") {
                     const bool current=utf8(target.id)==accounts.activeId();
                     if(!current&&!accounts.hasSaved(target)){progress(credentials.is_object()?"Автовход… Если нужен номер, SMS или подтверждение — завершите в браузере.":"Завершите вход в браузере…");signInAccount(accounts,target,exe,stop,credentials);}
@@ -274,7 +285,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         if(auto r=option(L"--data-root");!r.empty())store.root=fs::absolute(r);
         fs::path exe;try{exe=findCodex();}catch(...){}
         auto accounts=sharedAccounts(store);
-        Dashboard app;app.instance=instance;app.store=store;app.shared=accounts;app.codex=exe;app.freehand=FreehandAccounts(store);app.privateShot=flag(L"--private-shot");
+        Dashboard app;app.instance=instance;app.store=store;app.shared=accounts;app.codex=exe;app.cli=findCodexCli(exe);app.freehand=FreehandAccounts(store);app.privateShot=flag(L"--private-shot");
         if(auto t=option(L"--theme");!t.empty()){
             if(t!=L"light"&&t!=L"dark")throw std::runtime_error("--theme must be light or dark");app.themeOverride=utf8(t);
         }else if(flag(L"--dark"))app.themeOverride="dark";

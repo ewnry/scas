@@ -39,7 +39,7 @@ const send = (action, payload = {}) => {
   const message = { action, ...payload };
   window.chrome?.webview?.postMessage(message);
 };
-const targetLabel = () => data.target === 'freehand' ? 'Freehand' : 'Codex';
+const targetLabel = () => data.target === 'freehand' ? 'Freehand' : data.target === 'codex-cli' ? 'Codex CLI' : 'Codex';
 const selectedByTarget = new Map();
 const profileFor = id => data.profiles.find(profile => profile.id === id);
 const statsFor = id => data.stats[id];
@@ -286,7 +286,7 @@ function nameDialog(mode) {
   if (pending) return;
   formMode = mode; formProfile = profileFor(selected);
   setText($('#dialogTitle'), mode === 'add' ? 'Добавить аккаунт' : 'Изменить имя');
-  setText($('#dialogDesc'), mode === 'add' ? `Вход ${targetLabel()} в браузере. Локальные чаты сохранятся.` : 'Это имя видно только в списке аккаунтов.');
+  setText($('#dialogDesc'), mode === 'add' ? data.target === 'codex-cli' ? 'Общий вход с приложением Codex. После входа откроется терминал.' : `Вход ${targetLabel()} в браузере. Локальные чаты сохранятся.` : 'Это имя видно только в списке аккаунтов.');
   $('#credentialsRow').hidden = mode !== 'add'; $('#credentials').value = '';
   $('#accountName').value = mode === 'add' ? '' : formProfile?.name || '';
   $('#accountName').setAttribute('aria-invalid', 'false'); setText($('#formError'), '');
