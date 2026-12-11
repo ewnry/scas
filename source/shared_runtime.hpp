@@ -31,7 +31,9 @@ vector<DWORD> sharedProcesses(const SharedAccounts& accounts,const fs::path& exe
     hr=CoSetProxyBlanket(services.Get(),RPC_C_AUTHN_WINNT,RPC_C_AUTHZ_NONE,nullptr,RPC_C_AUTHN_LEVEL_CALL,RPC_C_IMP_LEVEL_IMPERSONATE,nullptr,EOAC_NONE);
     if(FAILED(hr))throw std::runtime_error("Не удалось проверить процессы Codex.");
     ComPtr<IEnumWbemClassObject> rows;
-    BSTR language=SysAllocString(L"WQL"),query=SysAllocString(L"SELECT ProcessId,CommandLine,ExecutablePath FROM Win32_Process WHERE Name='ChatGPT.exe'");
+    auto processName=exe.filename().wstring();if(processName.find(L'\'')!=wstring::npos)throw std::runtime_error("Invalid application filename");
+    auto queryText=L"SELECT ProcessId,CommandLine,ExecutablePath FROM Win32_Process WHERE Name=\'"+processName+L"\'";
+    BSTR language=SysAllocString(L"WQL"),query=SysAllocString(queryText.c_str());
     hr=services->ExecQuery(language,query,WBEM_FLAG_FORWARD_ONLY|WBEM_FLAG_RETURN_IMMEDIATELY,nullptr,&rows);
     SysFreeString(language);SysFreeString(query);
     if(FAILED(hr))throw std::runtime_error("Не удалось получить список процессов Codex.");

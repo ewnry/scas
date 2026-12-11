@@ -6,7 +6,7 @@
 // - shit src 🧨: https://t.me/il2cpp_src
 // ================================================================================
 
-#include "shared_runtime.hpp"
+#include "freehand.hpp"
 #include <WebView2.h>
 #include <wrl.h>
 #include <shlwapi.h>
@@ -24,7 +24,7 @@ wstring htmlResource(HINSTANCE instance) {
     return wide(std::string(p,p+SizeofResource(instance,r)));
 }
 struct Dashboard {
-    HINSTANCE instance{};HWND window{};Store store;SharedAccounts shared;fs::path codex,shot;
+    HINSTANCE instance{};HWND window{};Store store;SharedAccounts shared;FreehandAccounts freehand;std::string target="codex",initialTarget;fs::path codex,shot;
     ComPtr<ICoreWebView2Controller> controller;ComPtr<ICoreWebView2> web;ComPtr<ICoreWebView2Environment> environment;
     std::jthread worker,actionWorker;
     bool busy=false,closing=false,privateShot=false,refreshQueued=false,actionBusy=false;
@@ -33,18 +33,24 @@ struct Dashboard {
     void send(const Json& j) {if(web&&!closing){auto s=wide(j.dump());web->PostWebMessageAsJson(s.c_str());}}
     void state() {
         lastStateTick=GetTickCount64();
-        Json rows=Json::array();for(const auto&p:store.load())rows.push_back({{"id",utf8(p.id)},{"name",utf8(p.name)},{"primary",p.primary()}});
-        std::string active;try{active=shared.activeId();}catch(...){}
-        send({{"type","state"},{"profiles",rows},{"stats",stats},{"busy",busy},{"installed",!codex.empty()},
-            {"activeId",active},{"sharedHistory",true},{"needsRecovery",shared.needsRecovery()},
-            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.1.0"}});
+        Json rows=Json::array();for(const auto&p:(target=="freehand"?freehand.load():store.load()))rows.push_back({{"id",utf8(p.id)},{"name",utf8(p.name)},{"primary",p.primary()}});
+        std::string active;try{active=target=="freehand"?freehand.activeId():shared.activeId();}catch(...){}
+        send({{"type","state"},{"profiles",rows},{"stats",stats},{"busy",busy},{"installed",target=="freehand"?!freehand.exe.empty():!codex.empty()},{"target",target},{"targetLabel",target=="freehand"?"Freehand":"Codex"},{"installationError",target=="freehand"?freehand.detectionError:codex.empty()?"Codex не установлен.":""},{"freehandPortVerified",!freehand.exe.empty()},
+            {"activeId",active},{"sharedHistory",true},{"needsRecovery",target=="codex"&&shared.needsRecovery()},
+            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.2.0"}});
     }
     Profile profile(const std::string& id) {
+        if(target=="freehand")return freehand.profile(id);
         for(const auto&p:store.load())if(utf8(p.id)==id)return p;
         throw std::runtime_error("Аккаунт не найден. Обновите список.");
     }
     void refresh() {
-        if(codex.empty()||closing)return;
+        if(closing)return;
+        if(target=="freehand"){
+            if(actionBusy){refreshQueued=true;return;}stats=Json::object();
+            for(const auto& p:freehand.load())stats[utf8(p.id)]=freehand.query(p);busy=false;state();return;
+        }
+        if(codex.empty())return;
         if(busy||actionBusy){refreshQueued=true;return;}
         if(worker.joinable())worker.join();
         busy=true;state();auto profiles=store.load();auto data=shared;auto exe=codex;HWND h=window;
@@ -61,7 +67,48 @@ struct Dashboard {
             if(!PostMessageW(h,resultMessage,0,reinterpret_cast<LPARAM>(message)))delete message;
         });
     }
+    void setTarget(const std::string& value){
+        if(value!="codex"&&value!="freehand")throw std::runtime_error("Неизвестное приложение.");
+        if(actionBusy)throw std::runtime_error("Дождитесь завершения действия.");
+        if(worker.joinable()){worker.request_stop();worker.join();}
+        MSG queued{};while(PeekMessageW(&queued,window,resultMessage,resultMessage,PM_REMOVE))delete reinterpret_cast<Json*>(queued.lParam);
+        target=value;busy=false;refreshQueued=false;stats=Json::object();state();refresh();
+    }
+    void beginFreehand(const Json& m){
+        auto action=m.value("action",std::string()),request=m.value("requestId",std::string());
+        if(actionBusy)throw std::runtime_error("Дождитесь завершения предыдущего действия.");
+        if(freehand.exe.empty())throw std::runtime_error(freehand.detectionError);
+        if(action=="recover")throw std::runtime_error("Для Freehand восстановление не требуется.");
+        Profile account;if(action!="add")account=freehand.profile(m.at("id").get<std::string>());
+        wstring name;if(action=="add"||action=="rename")name=validName(wide(m.at("name").get<std::string>()));
+        if(actionWorker.joinable())actionWorker.join();auto accounts=freehand;HWND h=window;auto credentials=m.value("credentials",Json::object());
+        if(!credentials.is_object())throw std::runtime_error("Неверные данные входа.");
+        actionBusy=true;state();
+        actionWorker=std::jthread([accounts,h,action,request,account,name,credentials](std::stop_token stop)mutable{
+            Json result={{"type","actionResult"},{"action",action},{"requestId",request},{"ok",false}};
+            auto progress=[&](const char* text,bool cancellable=true){auto* event=new Json({{"type","actionProgress"},{"requestId",request},{"message",text},{"cancellable",cancellable}});if(!PostMessageW(h,progressMessage,0,reinterpret_cast<LPARAM>(event)))delete event;};
+            try{
+                if(action=="rename"){accounts.rename(account,name);account.name=name;}
+                else if(action=="remove"){progress("Закрываем Freehand…");accounts.close(stop);progress("Удаляем аккаунт…",false);accounts.remove(account);accounts.launch();}
+                else{
+                    const bool current=action!="add"&&accounts.activeId()==utf8(account.id);
+                    if(!current){progress("Закрываем Freehand…");accounts.close(stop);}
+                    if(action=="add"){progress("Завершите вход Freehand в браузере…");account=accounts.signIn(name,credentials,stop);}
+                    else if(accounts.query(account).value("state",std::string())!="ready"){
+                        if(current){progress("Закрываем Freehand…");accounts.close(stop);}
+                        credentials["expectedSubject"]=utf8(account.id);progress("Завершите вход Freehand в браузере…");account=accounts.signIn(account.name,credentials,stop);
+                    }
+                    if(stop.stop_requested())throw std::runtime_error("Действие отменено.");
+                    progress("Открываем Freehand…",false);if(!current||action=="add")accounts.select(account);accounts.launch();result["switched"]=!current;
+                }
+                result["id"]=utf8(account.id);result["name"]=utf8(account.name);result["ok"]=true;
+            }catch(const std::exception& e){result["message"]=e.what();}
+            for(auto key:{"password","secret"})if(credentials.contains(key)&&credentials[key].is_string()){auto& secret=credentials[key].get_ref<std::string&>();SecureZeroMemory(secret.data(),secret.size());}credentials.clear();
+            auto* event=new Json(std::move(result));if(!PostMessageW(h,actionMessage,0,reinterpret_cast<LPARAM>(event)))delete event;
+        });
+    }
     void beginAction(const Json& m) {
+        if(target=="freehand"){beginFreehand(m);return;}
         const auto action=m.value("action",std::string());
         const auto request=m.value("requestId",std::string());
         if(actionBusy){send({{"type","actionResult"},{"action",action},{"requestId",request},{"ok",false},{"message","Дождитесь завершения предыдущего действия."}});return;}
@@ -111,7 +158,8 @@ struct Dashboard {
     void message(const Json& m) {
         try {
             const auto action=m.value("action",std::string());
-            if(action=="ready"){state();refresh();}
+            if(action=="ready"){setTarget(initialTarget.empty()?m.value("target",codex.empty()&&!freehand.exe.empty()?std::string("freehand"):std::string("codex")):initialTarget);initialTarget.clear();}
+            else if(action=="target")setTarget(m.at("target").get<std::string>());
             else if(action=="refresh")refresh();
             else if(action=="theme") {
                 BOOL dark=m.value("dark",false)?TRUE:FALSE;
@@ -120,7 +168,7 @@ struct Dashboard {
             else if(action=="open"||action=="add"||action=="rename"||action=="recover"||action=="remove")beginAction(m);
             else if(action=="cancelAction"){if(actionBusy)actionWorker.request_stop();}
             else if(action=="folder") {
-                auto path=shared.home;
+                auto path=target=="freehand"?freehand.home:shared.home;
                 fs::create_directories(path);
                 if(reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)throw std::runtime_error("Не удалось открыть папку профиля.");
             }else if(action=="help") {
@@ -224,12 +272,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     try {
         Store store{fs::path(knownFolder(FOLDERID_LocalAppData))/L"CodexAccountSwitch"};
         if(auto r=option(L"--data-root");!r.empty())store.root=fs::absolute(r);
-        auto exe=findCodex();
+        fs::path exe;try{exe=findCodex();}catch(...){}
         auto accounts=sharedAccounts(store);
-        Dashboard app;app.instance=instance;app.store=store;app.shared=accounts;app.codex=exe;app.privateShot=flag(L"--private-shot");
+        Dashboard app;app.instance=instance;app.store=store;app.shared=accounts;app.codex=exe;app.freehand=FreehandAccounts(store);app.privateShot=flag(L"--private-shot");
         if(auto t=option(L"--theme");!t.empty()){
             if(t!=L"light"&&t!=L"dark")throw std::runtime_error("--theme must be light or dark");app.themeOverride=utf8(t);
         }else if(flag(L"--dark"))app.themeOverride="dark";
+        app.initialTarget=utf8(option(L"--target"));
         app.initialProfile=utf8(option(L"--select-profile"));
         if(auto p=option(L"--shot");!p.empty())app.shot=fs::absolute(p);
         if(auto p=option(L"--width");!p.empty())app.width=std::clamp(std::stoi(p),720,2000);

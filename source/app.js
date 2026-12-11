@@ -23,6 +23,7 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character =>
 }[character]));
 const readPreference = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const preferences = {
+  target: readPreference('target', 'codex'),
   theme: readPreference('theme', 'dark'),
   private: readPreference('privacy', 'false') === 'true',
   auto: readPreference('auto', 'true') !== 'false',
@@ -38,6 +39,8 @@ const send = (action, payload = {}) => {
   const message = { action, ...payload };
   window.chrome?.webview?.postMessage(message);
 };
+const targetLabel = () => data.target === 'freehand' ? 'Freehand' : 'Codex';
+const selectedByTarget = new Map();
 const profileFor = id => data.profiles.find(profile => profile.id === id);
 const statsFor = id => data.stats[id];
 const planName = stats => {
@@ -150,7 +153,7 @@ function renderAccounts() {
     const switchButton = node.querySelector('.row-switch');
     setText(switchButton, opening ? '…' : profile.id === data.activeId ? 'Открыть' : 'Переключить');
     switchButton.disabled = !!pending || !data.installed || !!data.needsRecovery;
-    switchButton.title = `Открыть Codex: ${profile.name}`;
+    switchButton.title = `Открыть ${targetLabel()}: ${profile.name}`;
     const removeButton = node.querySelector('.row-delete');
     removeButton.disabled = !!pending || profile.primary || profile.id === data.activeId || !!data.needsRecovery;
     removeButton.title = profile.primary ? 'Основной аккаунт нельзя удалить' : profile.id === data.activeId ? 'Сначала переключитесь на другой аккаунт' : `Удалить «${profile.name}»`;
@@ -158,7 +161,12 @@ function renderAccounts() {
   }
   list.scrollTop = scroll;
   setText($('#count'), term ? `${rows.length} из ${data.profiles.length}` : data.profiles.length);
+  list.hidden = rows.length === 0;
   $('#emptySearch').hidden = rows.length !== 0 || !initialized;
+  const noAccounts = data.profiles.length === 0;
+  setText($('#emptyTitle'), !data.installed ? `${targetLabel()} не найден` : noAccounts ? 'Добавьте аккаунт' : 'Ничего не найдено');
+  setText($('#emptyDescription'), !data.installed ? data.installationError || 'Установите приложение и перезапустите SCAS.' : noAccounts ? `Войдите в ${targetLabel()}, чтобы сохранить аккаунт.` : 'Попробуйте другое имя или почту.');
+  $('#resetSearch').hidden = noAccounts;
   $('#clearSearch').hidden = !$('#search').value;
 }
 function quotaMarkup(window, fallback) {
@@ -171,7 +179,7 @@ function noticeMarkup(kind, title, message, error = '') {
 }
 function renderDetails() {
   const profile = profileFor(selected) || data.profiles[0];
-  if (!profile) return;
+  if (!profile) { $('#detailsDialog').close(); return; }
   selected = profile.id;
   const stats = statsFor(selected), bucket = selectedBucket(stats);
   setText($('#detailName'), profile.name); setText($('#detailEmail'), emailText(stats));
@@ -203,7 +211,7 @@ function renderDetails() {
   } else if (stats?.state === 'signedOut') {
     markup = noticeMarkup('signedOut', 'Войдите в этот профиль', 'После входа здесь появятся почта, тариф и доступные лимиты.');
   } else if (stats?.state === 'error') {
-    markup = noticeMarkup('error', 'Не удалось обновить данные', 'Проверьте подключение и попробуйте ещё раз.', stats.error || 'Ответ от Codex не получен.');
+    markup = noticeMarkup('error', 'Не удалось обновить данные', 'Проверьте подключение и попробуйте ещё раз.', stats.error || `Ответ от ${targetLabel()} не получен.`);
   } else if (data.busy) {
     markup = noticeMarkup('loading', 'Проверяем профиль', 'Получаем данные аккаунта…');
   } else {
@@ -220,8 +228,8 @@ function renderDetails() {
   const opening = pending?.action === 'open' && pending.profileId === selected;
   const open = $('#openSelected'); open.disabled = !!pending || !data.installed || !!data.needsRecovery;
   open.classList.toggle('is-pending', opening);
-  const openMarkup = opening ? `<span class="spinner" aria-hidden="true"></span><span>${escapeHtml(pending.message || 'Переключаем…')}</span>` : `${icon('arrow')}<span>${selected === data.activeId ? 'Открыть Codex' : stats?.state === 'signedOut' ? 'Войти и выбрать' : 'Переключить'}</span>`;
-  open.title = selected === data.activeId ? 'Открыть текущий Codex' : 'Перезапустить Codex с этим аккаунтом. Локальные чаты и проекты останутся.';
+  const openMarkup = opening ? `<span class="spinner" aria-hidden="true"></span><span>${escapeHtml(pending.message || 'Переключаем…')}</span>` : `${icon('arrow')}<span>${selected === data.activeId ? `Открыть ${targetLabel()}` : stats?.state === 'signedOut' ? 'Войти и выбрать' : 'Переключить'}</span>`;
+  open.title = selected === data.activeId ? `Открыть ${targetLabel()}` : `Перезапустить ${targetLabel()} с этим аккаунтом. Локальные чаты и проекты останутся.`;
   if (open._markup !== openMarkup) { open.innerHTML = openMarkup; open._markup = openMarkup; }
   $('#renameBtn').disabled = !!pending; $('#folderSelected').disabled = false;
   $('#removeBtn').disabled = !!pending || !profile || profile.primary || selected === data.activeId || !!data.needsRecovery;
@@ -229,6 +237,11 @@ function renderDetails() {
 }
 function render() {
   renderAccounts(); renderDetails();
+  $('#targetSelect').value = data.target || preferences.target;
+  $('#targetSelect').disabled = !!pending || !!data.actionBusy;
+  $('#targetSelect').title = data.target === 'freehand' && data.freehandPortVerified ? 'Freehand (Unofficial Windows) — Windows-порт проверен' : targetLabel();
+  $('#installationNotice').hidden = data.installed !== false;
+  setText($('#installationNotice'), data.installationError || `${targetLabel()} не установлен.`);
   $('#refreshBtn').disabled = data.busy; $('#refreshBtn').classList.toggle('loading', data.busy);
   $('#refreshBtn').setAttribute('aria-busy', String(data.busy));
   $('#autoBtn').setAttribute('aria-checked', String(preferences.auto));
@@ -273,7 +286,7 @@ function nameDialog(mode) {
   if (pending) return;
   formMode = mode; formProfile = profileFor(selected);
   setText($('#dialogTitle'), mode === 'add' ? 'Добавить аккаунт' : 'Изменить имя');
-  setText($('#dialogDesc'), mode === 'add' ? 'Вход в браузере. Локальные чаты сохранятся.' : 'Это имя видно только в списке аккаунтов.');
+  setText($('#dialogDesc'), mode === 'add' ? `Вход ${targetLabel()} в браузере. Локальные чаты сохранятся.` : 'Это имя видно только в списке аккаунтов.');
   $('#credentialsRow').hidden = mode !== 'add'; $('#credentials').value = '';
   $('#accountName').value = mode === 'add' ? '' : formProfile?.name || '';
   $('#accountName').setAttribute('aria-invalid', 'false'); setText($('#formError'), '');
@@ -312,7 +325,15 @@ function handleActionResult(message) {
 function receive(message) {
   if (!message || typeof message !== 'object') return;
   if (message.type === 'state') {
-    data = { ...message, profiles:message.profiles || [], stats:message.stats || {} };
+    const nextTarget = message.target || 'codex';
+    if (nextTarget !== (data.target || 'codex')) {
+      selectedByTarget.set(data.target || 'codex', selected);
+      selected = selectedByTarget.get(nextTarget) || 'default';
+      for (const node of accountNodes.values()) node.remove(); accountNodes.clear();
+      lastDetail = ''; lastSelected = ''; $('#search').value = '';
+    }
+    preferences.target = nextTarget; persist('target', nextTarget);
+    data = { ...message, target:nextTarget, profiles:message.profiles || [], stats:message.stats || {} };
     if (!initialized) {
       qaMode = !!message.qaMode;
       if (message.themeOverride === 'light' || message.themeOverride === 'dark') preferences.theme = message.themeOverride;
@@ -412,4 +433,5 @@ document.addEventListener('keydown', event => {
 setInterval(() => { if (preferences.auto && !data.busy && document.visibilityState === 'visible') send('refresh'); }, 60000);
 window.chrome?.webview?.addEventListener('message', event => receive(event.data));
 
-applyTheme(); render(); send('ready');
+$('#targetSelect').onchange = event => { if (!pending) send('target', {target:event.target.value}); };
+applyTheme(); render(); send('ready', {target:preferences.target});

@@ -7,7 +7,7 @@ node=Path(shutil.which('node') or '')
 browsers=build/'embedded-browser'
 chrome=next(browsers.glob('chromium-*/chrome-win64/chrome.exe'),None)
 if not node.is_file() or chrome is None:raise SystemExit('Install build prerequisites: Node.js and PLAYWRIGHT_BROWSERS_PATH=build/embedded-browser playwright install chromium')
-files=[(node,'node.exe'),(root/'login-helper.cjs','login-helper.cjs')]
+files=[(node,'node.exe'),(root/'login-helper.cjs','login-helper.cjs'),(root/'freehand-login.cjs','freehand-login.cjs')]
 for f in (root/'login-runtime').rglob('*'):
  if f.is_file():files.append((f,f.relative_to(root).as_posix()))
 for f in chrome.parent.rglob('*'):

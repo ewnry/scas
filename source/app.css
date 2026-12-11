@@ -67,3 +67,8 @@ dialog{border-radius:9px;padding:22px;box-shadow:var(--shadow)}dialog h2{font-si
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 
 .list-heading{padding-right:20px}@media(max-width:620px){.list-heading{padding-right:16px}}
+
+.target-select{height:32px;max-width:112px;flex-shrink:0;padding:0 7px;border:1px solid var(--line);border-radius:5px;background:var(--surface);font-size:12px;color:var(--ink)}.target-select:disabled{opacity:.5}.app-header{gap:12px}.app-subtitle{display:none}.app-title{flex:0 0 auto;min-width:auto}.app-header>.searchbox{flex:1;max-width:none}.toolbar{margin-left:auto}
+@media(max-width:620px){.app-header{gap:6px}.target-select{font-size:11px;max-width:94px}.app-title h1{font-size:16px}}
+
+.installation-notice{margin:0 18px 10px;padding:8px 10px;border:1px solid var(--line);border-radius:5px;font-size:12px;color:var(--muted)}.empty-search{margin:auto 0}

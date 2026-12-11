@@ -12,6 +12,7 @@
   <div class="app">
     <header class="app-header">
       <div class="app-title"><h1>SCAS</h1><span class="app-subtitle">Simple Codex Account Switcher</span></div>
+      <select id="targetSelect" class="target-select" aria-label="Приложение"><option value="codex">Codex</option><option value="freehand">Freehand</option></select>
       <label class="searchbox"><i class="i" data-icon="search" aria-hidden="true"></i><input id="search" type="text" placeholder="Найти аккаунт" aria-label="Поиск аккаунта" autocomplete="off" spellcheck="false"><button class="clear-search" id="clearSearch" aria-label="Очистить поиск" type="button" hidden><i class="i" data-icon="close" aria-hidden="true"></i></button></label>
       <div class="toolbar" aria-label="Управление приложением">
         <button class="button" id="cancelAction" hidden>Отменить</button>
@@ -22,6 +23,7 @@
         <button class="button primary" id="addBtn"><i class="i" data-icon="plus" aria-hidden="true"></i>Добавить</button>
       </div>
     </header>
+    <div class="installation-notice" id="installationNotice" role="status" hidden></div>
     <div class="recovery-banner" id="recoveryBanner" role="alert" hidden><span>Предыдущее переключение не завершено.</span><button class="button" id="recoverBtn">Восстановить вход</button></div>
     <main class="workspace">
       <section class="accounts-pane" aria-label="Сохранённые аккаунты">
@@ -29,8 +31,8 @@
         <div class="account-list" id="accounts" role="list" aria-label="Список профилей"></div>
         <div class="empty-search" id="emptySearch" hidden>
           <i class="i" data-icon="search" aria-hidden="true"></i>
-          <strong>Ничего не найдено</strong>
-          <p>Попробуйте другое имя или почту.</p>
+          <strong id="emptyTitle">Ничего не найдено</strong>
+          <p id="emptyDescription">Попробуйте другое имя или почту.</p>
           <button class="button" id="resetSearch">Сбросить поиск</button>
         </div>
       </section>

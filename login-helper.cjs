@@ -66,22 +66,26 @@ async function fillStep(page,data,attempted) {
 }
 async function run(testPayload) {
  let input='';if (!testPayload) for await(const chunk of process.stdin){input+=chunk;if(input.length>16384)throw Error('Input too large');}
- const data=testPayload || JSON.parse(input);input='';const url=new URL(data.url);
+ const data=testPayload || JSON.parse(input);input='';
+ const freehand=data.target==='freehand'?await require('./freehand-login.cjs').beginLogin(data):null;
+ if(freehand)data.url=freehand.url;
+ const url=new URL(data.url);
  if(url.protocol!=='https:'||!['auth.openai.com','chatgpt.com'].includes(url.hostname))throw Error('Invalid login origin');
  if(data.secret)totp(data.secret);
  const browser=await chromium.launch({executablePath:require('path').join(__dirname,'browser','chrome-win64','chrome.exe'),headless:false,args:['--no-first-run']});
  const context=await browser.newContext();const page=await context.newPage();
  await page.goto(data.url,{waitUntil:'domcontentloaded',timeout:60000});
  const attempted=new Set();let stopped=false;const deadline=Date.now()+5*60000;
- while(!stopped&&Date.now()<deadline&&browser.isConnected()){
+ while(!stopped&&Date.now()<deadline&&browser.isConnected()&&!freehand?.finished){
   await new Promise(r=>setTimeout(r,700));if(page.isClosed())break;
   let current;try{current=new URL(page.url());}catch{continue;}
   if(!['auth.openai.com','auth0.openai.com'].includes(current.hostname)||current.protocol!=='https:')continue;
-  if(await fillStep(page,data,attempted)==='manual'){stopped=true;break;}
+  if(data.email&&data.password&&await fillStep(page,data,attempted)==='manual'){stopped=true;break;}
  }
  data.password='';data.secret='';
  // Keep the browser available for manual steps until the native login finishes/cancels.
- while(browser.isConnected())await new Promise(r=>setTimeout(r,1000));
+ while(browser.isConnected()&&!freehand?.finished)await new Promise(r=>setTimeout(r,500));
+ if(freehand){try { if(freehand.finished)await freehand.completion;else throw Error('Вход Freehand прерван'); } finally {freehand.close();await browser.close();}}
 }
 if(require.main===module)run().catch(()=>{process.stderr.write('Автовход не завершён. Повторите вход вручную.\n');process.exitCode=1;});
 module.exports={totp,run,detectStep,fillStep};
