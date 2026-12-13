@@ -207,9 +207,8 @@ struct LoginBrowser {
         if(!success||wrote!=bytesToWrite.size())throw std::runtime_error("Не удалось передать данные для входа.");
     }
 };
-void signInAccount(const SharedAccounts& accounts,const Profile& profile,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
-    accounts.prepareBank(profile);
-    Rpc rpc(accountReaderExe(exe),accounts.environment(accounts.loginHome(profile)),token);
+std::string browserCodexLogin(const SharedAccounts& accounts,const fs::path& loginHome,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
+    Rpc rpc(accountReaderExe(exe),accounts.environment(loginHome),token);
     rpc.request(0,"initialize",{{"clientInfo",{{"name","codex_account_switch"},{"version","2.0.0"}}},{"capabilities",{{"experimentalApi",true}}}});
     rpc.send({{"method","initialized"}});
     auto result=rpc.request(1,"account/login/start",{{"type","chatgpt"}});
@@ -226,7 +225,11 @@ void signInAccount(const SharedAccounts& accounts,const Profile& profile,const f
     }else if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
         throw std::runtime_error("Не удалось открыть браузер для входа.");
     rpc.waitForLogin(result.at("loginId").get<std::string>());
-    accounts.save(profile,readBinary(accounts.loginHome(profile)/L"auth.json"));
+    return readBinary(loginHome/L"auth.json");
+}
+void signInAccount(const SharedAccounts& accounts,const Profile& profile,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
+    accounts.prepareBank(profile);
+    accounts.save(profile,browserCodexLogin(accounts,accounts.loginHome(profile),exe,token,std::move(credentials)));
 }
 
 fs::path findCodexCli(const fs::path& desktop){

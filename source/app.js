@@ -50,7 +50,7 @@ const planName = stats => {
     enterprise_cbp_automation:'Enterprise', enterprise_cbp_usage_based:'Enterprise', sci:'Sci', sci_plus:'Sci Plus'};
   const buckets = stats?.buckets || [];
   const codex = buckets.find(bucket => bucket.limitId === 'codex');
-  const candidates = [codex?.planType, stats?.account?.planType, ...buckets.map(bucket => bucket.planType)];
+  const candidates = [stats?.account?.planType, codex?.planType];
   for (const raw of candidates) {
     if (typeof raw !== 'string') continue;
     const plan = raw.trim().toLowerCase();
@@ -155,8 +155,8 @@ function renderAccounts() {
     switchButton.disabled = !!pending || !data.installed || !!data.needsRecovery;
     switchButton.title = `Открыть ${targetLabel()}: ${profile.name}`;
     const removeButton = node.querySelector('.row-delete');
-    removeButton.disabled = !!pending || profile.primary || profile.id === data.activeId || !!data.needsRecovery;
-    removeButton.title = profile.primary ? 'Основной аккаунт нельзя удалить' : profile.id === data.activeId ? 'Сначала переключитесь на другой аккаунт' : `Удалить «${profile.name}»`;
+    removeButton.disabled = !!pending || profile.id === data.activeId || !!data.needsRecovery;
+    removeButton.title = profile.id === data.activeId ? 'Сначала переключитесь на другой аккаунт' : `Удалить «${profile.name}»`;
 
   }
   list.scrollTop = scroll;
@@ -231,9 +231,14 @@ function renderDetails() {
   const openMarkup = opening ? `<span class="spinner" aria-hidden="true"></span><span>${escapeHtml(pending.message || 'Переключаем…')}</span>` : `${icon('arrow')}<span>${selected === data.activeId ? `Открыть ${targetLabel()}` : stats?.state === 'signedOut' ? 'Войти и выбрать' : 'Переключить'}</span>`;
   open.title = selected === data.activeId ? `Открыть ${targetLabel()}` : `Перезапустить ${targetLabel()} с этим аккаунтом. Локальные чаты и проекты останутся.`;
   if (open._markup !== openMarkup) { open.innerHTML = openMarkup; open._markup = openMarkup; }
+  const workspace = stats?.account?.workspaceName;
+  $('#detailWorkspace').hidden = !workspace;
+  setText($('#detailWorkspace'), workspace || '');
+  $('#reloginBtn').hidden = data.target === 'freehand';
+  $('#reloginBtn').disabled = !!pending || !data.installed || !!data.needsRecovery;
   $('#renameBtn').disabled = !!pending; $('#folderSelected').disabled = false;
-  $('#removeBtn').disabled = !!pending || !profile || profile.primary || selected === data.activeId || !!data.needsRecovery;
-  $('#removeBtn').title = profile?.primary ? 'Основной аккаунт нельзя удалить' : selected === data.activeId ? 'Сначала переключитесь на другой аккаунт' : 'Удалить из списка и убрать сохранённый вход';
+  $('#removeBtn').disabled = !!pending || !profile || selected === data.activeId || !!data.needsRecovery;
+  $('#removeBtn').title = selected === data.activeId ? 'Сначала переключитесь на другой аккаунт' : 'Удалить из списка и убрать сохранённый вход';
 }
 function render() {
   renderAccounts(); renderDetails();
@@ -309,6 +314,8 @@ function handleActionResult(message) {
   if (message.id && profileFor(message.id)) selectProfile(message.id);
   if (operation.action === 'rename') {
     const profile = profileFor(message.id); if (profile) profile.name = message.name || operation.name;
+  } else if (operation.action === 'relogin') {
+    toast('Вход обновлён');
   } else if (operation.action === 'remove') {
     data.profiles = data.profiles.filter(profile => profile.id !== operation.profileId);
     delete data.stats[operation.profileId];
@@ -369,6 +376,9 @@ $('#accounts').addEventListener('keydown', event => {
 });
 $('#closeDetails').onclick = () => $('#detailsDialog').close();
 $('#openSelected').onclick = () => requestOpen(selected);
+$('#reloginBtn').onclick = () => {
+  if (beginOperation('relogin', {id:selected})) $('#detailsDialog').close();
+};
 $('#renameBtn').onclick = () => nameDialog('rename');
 $('#removeBtn').onclick = () => {
   const profile = profileFor(selected);

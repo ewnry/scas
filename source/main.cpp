@@ -37,7 +37,7 @@ struct Dashboard {
         std::string active;try{active=target=="freehand"?freehand.activeId():shared.activeId();}catch(...){}
         send({{"type","state"},{"profiles",rows},{"stats",stats},{"busy",busy},{"installed",target=="freehand"?!freehand.exe.empty():target=="codex-cli"?!cli.empty():!codex.empty()},{"target",target},{"targetLabel",target=="freehand"?"Freehand":target=="codex-cli"?"Codex CLI":"Codex"},{"installationError",target=="freehand"?freehand.detectionError:target=="codex-cli"&&cli.empty()?"Codex CLI не найден. Установите CLI или приложение Codex.":target=="codex"&&codex.empty()?"Codex не установлен.":""},{"freehandPortVerified",!freehand.exe.empty()},
             {"activeId",active},{"sharedHistory",true},{"needsRecovery",target!="freehand"&&shared.needsRecovery()},
-            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.3.0"}});
+            {"themeOverride",themeOverride},{"initialProfile",initialProfile},{"privateShot",privateShot},{"qaMode",!shot.empty()},{"actionBusy",actionBusy},{"version","2.3.1"}});
     }
     Profile profile(const std::string& id) {
         if(target=="freehand")return freehand.profile(id);
@@ -127,7 +127,7 @@ struct Dashboard {
         if(action!="add"&&action!="recover")p=profile(m.at("id").get<std::string>());
         wstring name;
         if(action=="add"||action=="rename")name=validName(wide(m.at("name").get<std::string>()));
-        if((action=="open"||action=="add"||action=="recover")&&(target=="codex-cli"?cli.empty():codex.empty()))throw std::runtime_error("Приложение Codex не найдено.");
+        if((action=="open"||action=="add"||action=="recover"||action=="relogin")&&(target=="codex-cli"?cli.empty():codex.empty()))throw std::runtime_error("Приложение Codex не найдено.");
         if(actionWorker.joinable())actionWorker.join();
         auto credentials=m.value("credentials",Json());
         if(!credentials.is_null()&&(!credentials.is_object()||!credentials.contains("email")||!credentials.contains("password")||!credentials["email"].is_string()||!credentials["password"].is_string()))throw std::runtime_error("Неверный формат данных входа.");
@@ -146,6 +146,32 @@ struct Dashboard {
                 auto close=[&]{progress("Подготавливаем общий вход Codex…");requireIdleCodexCli(accounts,cliExe,desktopExe);if(!desktopExe.empty())closeSharedCodex(accounts,desktopExe,stop);};
                 auto launch=[&]{progress(useCli?"Открываем Codex CLI…":"Открываем Codex…",false);if(useCli)launchCodexCli(accounts,cliExe);else launchSharedCodex(accounts,desktopExe);};
                 if(action=="recover"){progress("Восстанавливаем вход…",false);accounts.recover(close,launch);}
+                if(action=="relogin") {
+                    if(accounts.needsRecovery())throw std::runtime_error("Сначала восстановите предыдущий вход.");
+                    struct LoginDirectory {
+                        fs::path path;
+                        ~LoginDirectory(){std::error_code error;fs::remove_all(path,error);}
+                    } temporary{data.root/(L"relogin-"+newId())};
+                    writeText(temporary.path/L"config.toml",L"cli_auth_credentials_store = \"file\"\n");
+                    progress("Выберите аккаунт и рабочее пространство в браузере…");
+                    auto renewed=browserCodexLogin(accounts,temporary.path,exe,stop);
+                    authIdentity(renewed);
+                    const bool active=accounts.activeId()==utf8(target.id);
+                    if(active||accounts.hasSaved(target)){
+                        auto previous=active?readBinary(accounts.home/L"auth.json"):accounts.saved(target);
+                        auto identity=[](const std::string& bytes){
+                            return FreehandAccounts::tokenClaims(Json::parse(bytes).at("tokens").value("id_token",std::string()));
+                        };
+                        auto old=identity(previous),fresh=identity(renewed);
+                        auto subject=old.value("sub",std::string());
+                        if(subject.empty()||fresh.value("sub",std::string())!=subject||
+                           fresh.value("iss",std::string())!=old.value("iss",std::string()))
+                            throw std::runtime_error("Войдите в тот же аккаунт и выберите нужное рабочее пространство.");
+                    }
+                    if(stop.stop_requested())throw std::runtime_error("Вход отменён.");
+                    if(active)accounts.switchTo(target,close,launch,stop,[&]{progress("Обновляем вход…",false);},&renewed);
+                    else accounts.save(target,renewed);
+                }
                 if(action=="open"||action=="add") {
                     const bool current=utf8(target.id)==accounts.activeId();
                     if(!current&&!accounts.hasSaved(target)){progress(credentials.is_object()?"Автовход… Если нужен номер, SMS или подтверждение — завершите в браузере.":"Завершите вход в браузере…");signInAccount(accounts,target,exe,stop,credentials);}
@@ -176,7 +202,7 @@ struct Dashboard {
                 BOOL dark=m.value("dark",false)?TRUE:FALSE;
                 DwmSetWindowAttribute(window,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
             }
-            else if(action=="open"||action=="add"||action=="rename"||action=="recover"||action=="remove")beginAction(m);
+            else if(action=="open"||action=="add"||action=="rename"||action=="recover"||action=="remove"||action=="relogin")beginAction(m);
             else if(action=="cancelAction"){if(actionBusy)actionWorker.request_stop();}
             else if(action=="folder") {
                 auto path=target=="freehand"?freehand.home:shared.home;

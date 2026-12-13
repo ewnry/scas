@@ -143,7 +143,7 @@ Json queryAccountAt(const fs::path& home,const Profile& profile,const fs::path& 
     auto account=info.value("account",Json());
     out["updatedAt"]=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if(account.is_null())return out;
-    out["state"]="ready";out["account"]=fields(account,{"type","email","planType"});
+    out["state"]="ready";out["account"]=fields(account,{"type","email","planType","workspaceName"});
     if(account.value("type",std::string())!="chatgpt") {out["limitError"]="Для этого типа входа лимиты ChatGPT недоступны.";return out;}
     try {
         auto limits=rpc.request(2,"account/rateLimits/read");
@@ -161,7 +161,12 @@ Json queryAccountAt(const fs::path& home,const Profile& profile,const fs::path& 
             if(plan.is_null())plan=candidate;
             if(bucket.value("limitId",Json())=="codex"){plan=candidate;break;}
         }
-        if(!plan.is_null())out["account"]["planType"]=plan;
+        const auto accountPlan=account.value("planType",Json());
+        const bool workspacePlan=accountPlan.is_string()&&(
+            accountPlan=="team"||accountPlan=="business"||accountPlan=="enterprise"||
+            accountPlan.get<std::string>().find("business")!=std::string::npos||
+            accountPlan.get<std::string>().find("enterprise")!=std::string::npos);
+        if(!plan.is_null()&&!workspacePlan)out["account"]["planType"]=plan;
     }catch(const std::exception& e){out["limitError"]=e.what();}
     return out;
 }

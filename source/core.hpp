@@ -130,15 +130,19 @@ struct Profile { wstring id, name; bool primary() const { return id==L"default";
 struct Store {
     fs::path root;
     vector<Profile> load() const {
-        vector<Profile> out{{L"default",L"Основной аккаунт"}};
-        if (fs::exists(root / L"default-name.txt")) out[0].name=validName(readText(root/L"default-name.txt"));
+        vector<Profile> out;
+        if (!fs::exists(root/L"default-removed")) {
+            auto name=fs::exists(root/L"default-name.txt")?validName(readText(root/L"default-name.txt")):L"Аккаунт Codex";
+            if(name==L"Основной аккаунт")name=L"Аккаунт Codex";
+            out.push_back({L"default",name});
+        }
         auto profiles=root/L"profiles";
         if (fs::exists(profiles)) for (const auto& e : fs::directory_iterator(profiles)) {
             auto id=e.path().filename().wstring();
             if (e.is_directory() && !e.is_symlink() && validId(id) && fs::exists(e.path()/L"name.txt"))
                 out.push_back({id,validName(readText(e.path()/L"name.txt"))});
         }
-        std::sort(out.begin()+1,out.end(),[](const Profile&a,const Profile&b){return a.name<b.name;});
+        std::sort(out.begin(),out.end(),[](const Profile&a,const Profile&b){return a.name<b.name;});
         return out;
     }
     fs::path dir(const Profile& p) const {

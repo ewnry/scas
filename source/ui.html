@@ -40,7 +40,7 @@
         <article class="account-detail" id="details">
           <div class="identity">
             <div class="avatar" id="detailAvatar" aria-hidden="true"><i class="i" data-icon="user"></i></div>
-            <div class="identity-text"><h2 id="detailName">Загрузка…</h2><p class="identity-email" id="detailEmail"></p></div>
+            <div class="identity-text"><h2 id="detailName">Загрузка…</h2><p class="identity-email" id="detailEmail"></p><p class="identity-email" id="detailWorkspace" hidden></p></div>
             <div class="plan-display" id="planDisplay" hidden><strong id="detailPlan"></strong></div>
           </div>
           <div class="details-body">
@@ -50,6 +50,7 @@
           </div>
           <div class="detail-actions">
             <button class="button primary" id="openSelected"><i class="i" data-icon="arrow" aria-hidden="true"></i><span>Открыть в Codex</span></button>
+            <button class="button neutral" id="reloginBtn" title="Войти заново и выбрать рабочее пространство">Перезайти</button>
             <button class="button neutral" id="renameBtn" title="Изменить имя">Имя</button>
             <button class="button neutral" id="folderSelected" title="Открыть общую папку Codex"><i class="i" data-icon="folder" aria-hidden="true"></i>Папка</button>
             <button class="button neutral delete-button" id="removeBtn">Удалить</button>

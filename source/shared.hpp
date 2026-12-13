@@ -84,11 +84,11 @@ struct SharedAccounts {
     }
     bool needsRecovery()const{return fs::exists(journalFile());}
     void remove(const Profile& profile)const {
-        if(profile.primary())throw std::runtime_error("Основной аккаунт нельзя удалить.");
+        AccountTransactionLock lock;
         if(needsRecovery())throw std::runtime_error("Сначала восстановите незавершённое переключение.");
         if(utf8(profile.id)==readState().value("activeId",std::string("default")))
             throw std::runtime_error("Сначала переключитесь на другой аккаунт.");
-        const auto profilePath=store.dir(profile), accountPath=accountDir(profile);
+        const auto profilePath=profile.primary()?accountDir(profile):store.dir(profile), accountPath=accountDir(profile);
         for(const auto& path : {store.root,store.root/L"profiles",store.root/L"accounts",profilePath,accountPath,profilePath/L"codex"}) {
             const auto attrs=GetFileAttributesW(path.c_str());
             if(attrs!=INVALID_FILE_ATTRIBUTES&&(attrs&FILE_ATTRIBUTE_REPARSE_POINT))
@@ -96,7 +96,10 @@ struct SharedAccounts {
         }
         fs::remove(vault(profile));
         fs::remove(profilePath/L"codex"/L"auth.json");
-        fs::remove(profilePath/L"name.txt");
+        if(profile.primary()){
+            fs::remove(store.root/L"default-name.txt");
+            writeText(store.root/L"default-removed",L"1");
+        }else fs::remove(profilePath/L"name.txt");
     }
     void save(const Profile& profile,const std::string& bytes)const {
         authIdentity(bytes);writeBinary(vault(profile),protectLogin(bytes));
@@ -135,11 +138,11 @@ struct SharedAccounts {
         AccountTransactionLock lock;if(!needsRecovery())return;
         close();restoreJournal();launch();
     }
-    void switchTo(const Profile& profile,const std::function<void()>& close,const std::function<void()>& launch,std::stop_token token={},const std::function<void()>& committing={})const {
+    void switchTo(const Profile& profile,const std::function<void()>& close,const std::function<void()>& launch,std::stop_token token={},const std::function<void()>& committing={},const std::string* renewed=nullptr)const {
         AccountTransactionLock lock;
         if(needsRecovery())throw std::runtime_error("Восстановите предыдущее переключение кнопкой «Восстановить».");
-        if(utf8(profile.id)==activeId()){launch();return;}
-        const auto next=saved(profile);const auto identity=authIdentity(next);
+        if(!renewed&&utf8(profile.id)==activeId()){launch();return;}
+        const auto next=renewed?*renewed:saved(profile);const auto identity=authIdentity(next);
         if(token.stop_requested())throw std::runtime_error("Переключение отменено.");
         close();
         if(token.stop_requested())throw std::runtime_error("Переключение отменено. Аккаунт не изменён.");
