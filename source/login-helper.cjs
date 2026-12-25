@@ -1,6 +1,7 @@
  'use strict';
 const {chromium}=require('./login-runtime/node_modules/playwright');
 const crypto=require('crypto');
+const fs=require('node:fs');
 function totp(secret, now=Date.now()) {
  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits='',bytes=[];
  for(const c of secret.toUpperCase().replace(/[\s=-]/g,'')){const n=alphabet.indexOf(c);if(n<0)throw Error('Invalid TOTP secret');bits+=n.toString(2).padStart(5,'0');}
@@ -43,7 +44,12 @@ async function detectStep(page) {
   return {kind:'wait'};
  });
 }
+async function hasCaptcha(page) {
+ const challenge = 'iframe[src*="captcha" i], iframe[src*="challenges.cloudflare.com" i], iframe[src*="arkoselabs" i], iframe[title*="challenge" i], #challenge-form, .cf-turnstile, .h-captcha, .g-recaptcha';
+ return page.locator(challenge).filter({visible:true}).count().then(count=>count>0);
+}
 async function fillStep(page,data,attempted) {
+ if(await hasCaptcha(page))return 'wait';
  const step=await detectStep(page);
  if(step.kind==='manual')return 'manual';
  if(step.kind==='wait'||step.kind==='totp'&&!data.secret)return 'wait';
@@ -56,12 +62,18 @@ async function fillStep(page,data,attempted) {
  }
  const previousUrl=page.url();
  const form=step.formIndex>=0?page.locator('form').nth(step.formIndex):null;
- for(let i=0;i<step.indexes.length;i++)await page.locator('input').nth(step.indexes[i]).fill(step.indexes.length===1?value:value[i]);
- value='';attempted.add(key);
- if(page.url()!==previousUrl)return step.kind;
+ for(let i=0;i<step.indexes.length;i++){
+  if(await hasCaptcha(page)||page.url()!==previousUrl)return 'wait';
+  await page.locator('input').nth(step.indexes[i]).fill(step.indexes.length===1?value:value[i],{timeout:1500});
+ }
+ value='';
+ if(page.url()!==previousUrl||await hasCaptcha(page))return step.kind;
  const submit=form?.locator('button[type=submit],input[type=submit],button:not([type])').filter({visible:true}).first();
- if(submit&&await submit.count())await submit.click({timeout:10000});
- else await page.locator('input').nth(step.indexes.at(-1)).press('Enter');
+ const hasSubmit=submit&&await submit.count();
+ if(await hasCaptcha(page)||page.url()!==previousUrl)return 'wait';
+ if(hasSubmit)await submit.click({timeout:1500});
+ else await page.locator('input').nth(step.indexes.at(-1)).press('Enter',{timeout:1500});
+ attempted.add(key);
  return step.kind;
 }
 async function run(testPayload) {
@@ -72,20 +84,38 @@ async function run(testPayload) {
  const url=new URL(data.url);
  if(url.protocol!=='https:'||!['auth.openai.com','chatgpt.com'].includes(url.hostname))throw Error('Invalid login origin');
  if(data.secret)totp(data.secret);
- const browser=await chromium.launch({executablePath:require('path').join(__dirname,'browser','chrome-win64','chrome.exe'),headless:false,args:['--no-first-run']});
- const context=await browser.newContext();const page=await context.newPage();
+ const options={executablePath:require('path').join(__dirname,'browser','chrome-win64','chrome.exe'),headless:false,args:['--no-first-run']};
+ const browser=data.browserProfile?null:await chromium.launch(options);
+ const context=browser?await browser.newContext():await chromium.launchPersistentContext(data.browserProfile,options);
+ const page=context.pages()[0]||await context.newPage();
+ let connected=true;
+ context.once('close',()=>{connected=false;});
+ const closeWatcher=data.closeFile?setInterval(()=>{
+  if(fs.existsSync(data.closeFile)){
+   clearInterval(closeWatcher);
+   void context.close().catch(()=>{});
+  }
+ },100):null;
+ closeWatcher?.unref();
  await page.goto(data.url,{waitUntil:'domcontentloaded',timeout:60000});
- const attempted=new Set();let stopped=false;const deadline=Date.now()+5*60000;
- while(!stopped&&Date.now()<deadline&&browser.isConnected()&&!freehand?.finished){
+ const attempted=new Set();let stopped=false;
+ while(!stopped&&connected&&!freehand?.finished){
   await new Promise(r=>setTimeout(r,700));if(page.isClosed())break;
   let current;try{current=new URL(page.url());}catch{continue;}
   if(!['auth.openai.com','auth0.openai.com'].includes(current.hostname)||current.protocol!=='https:')continue;
-  if(data.email&&data.password&&await fillStep(page,data,attempted)==='manual'){stopped=true;break;}
+  try {
+   if(data.email&&data.password&&await fillStep(page,data,attempted)==='manual'){stopped=true;break;}
+  } catch(error) {
+   if(page.isClosed()||!connected)break;
+   if(error.name==='TimeoutError'||/Execution context was destroyed|Cannot find context/.test(error.message))continue;
+   throw error;
+  }
  }
  data.password='';data.secret='';
  // Keep the browser available for manual steps until the native login finishes/cancels.
- while(browser.isConnected()&&!freehand?.finished)await new Promise(r=>setTimeout(r,500));
- if(freehand){try { if(freehand.finished)await freehand.completion;else throw Error('Вход Freehand прерван'); } finally {freehand.close();await browser.close();}}
+ while(connected&&!page.isClosed()&&!freehand?.finished)await new Promise(r=>setTimeout(r,500));
+ if(closeWatcher)clearInterval(closeWatcher);
+ if(freehand){try { if(freehand.finished)await freehand.completion;else throw Error('Вход Freehand прерван'); } finally {freehand.close();if(browser)await browser.close();else await context.close();}}
 }
 if(require.main===module)run().catch(()=>{process.stderr.write('Автовход не завершён. Повторите вход вручную.\n');process.exitCode=1;});
 module.exports={totp,run,detectStep,fillStep};

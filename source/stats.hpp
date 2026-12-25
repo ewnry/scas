@@ -63,7 +63,7 @@ struct Rpc {
         std::string s=j.dump()+"\n";DWORD n=0;
         if(!WriteFile(input.h,s.data(),static_cast<DWORD>(s.size()),&n,nullptr)||n!=s.size())throw std::runtime_error("Codex account reader pipe closed");
     }
-    Json readOne(std::chrono::steady_clock::time_point deadline) {
+    Json readOne(std::chrono::steady_clock::time_point deadline,HANDLE browser=nullptr) {
         for(;;) {
             if(stop.stop_requested())throw std::runtime_error("Cancelled");
             size_t pos;
@@ -80,6 +80,7 @@ struct Rpc {
                 if(!ReadFile(output.h,buffer,std::min(available,static_cast<DWORD>(sizeof(buffer))),&got,nullptr)||!got)throw std::runtime_error("Cannot read Codex response");
                 pending.append(buffer,got);if(pending.size()>4*1024*1024)throw std::runtime_error("Codex response exceeds size limit");
             } else {
+                if(browser&&WaitForSingleObject(browser,0)==WAIT_OBJECT_0)throw std::runtime_error("Окно входа закрыто.");
                 if(WaitForSingleObject(process.h,0)==WAIT_OBJECT_0)throw std::runtime_error("Codex account reader exited");
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
@@ -98,12 +99,12 @@ struct Rpc {
             else notifications.push_back(std::move(j));
         }
     }
-    void waitForLogin(const std::string& loginId) {
-        auto deadline=std::chrono::steady_clock::now()+std::chrono::minutes(5);
+    void waitForLogin(const std::string& loginId,HANDLE browser=nullptr) {
+        auto deadline=std::chrono::steady_clock::time_point::max();
         for(;;) {
             Json event;
             if(!notifications.empty()){event=std::move(notifications.front());notifications.erase(notifications.begin());}
-            else event=readOne(deadline);
+            else event=readOne(deadline,browser);
             if(event.value("method",std::string())=="account/login/completed") {
                 const auto& params=event.at("params");
                 if(params.value("loginId",std::string())!=loginId)continue;

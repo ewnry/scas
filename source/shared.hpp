@@ -67,6 +67,9 @@ struct SharedAccounts {
         return store.root/L"accounts"/p.id;
     }
     fs::path loginHome(const Profile& p)const{return p.primary()?accountDir(p)/L"codex":store.dir(p)/L"codex";}
+    fs::path browserHome(const Profile& p)const {
+        return accountDir(p)/L"browser";
+    }
     fs::path vault(const Profile& p)const{return accountDir(p)/L"auth.dpapi";}
     Json readState()const {
         if(!fs::exists(stateFile()))return {{"activeId","default"}};
@@ -94,6 +97,7 @@ struct SharedAccounts {
             if(attrs!=INVALID_FILE_ATTRIBUTES&&(attrs&FILE_ATTRIBUTE_REPARSE_POINT))
                 throw std::runtime_error("Удаление через ссылку на другую папку запрещено.");
         }
+        fs::remove_all(browserHome(profile));
         fs::remove(vault(profile));
         fs::remove(profilePath/L"codex"/L"auth.json");
         if(profile.primary()){

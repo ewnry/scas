@@ -44,14 +44,20 @@ struct Dashboard {
         for(const auto&p:store.load())if(utf8(p.id)==id)return p;
         throw std::runtime_error("Аккаунт не найден. Обновите список.");
     }
-    void refresh() {
+    void refresh(const std::string& only={}) {
         if(closing)return;
+        vector<Profile> requested;
+        if(!only.empty()){
+            if(busy||actionBusy)throw std::runtime_error("Дождитесь завершения текущей проверки.");
+            requested.push_back(profile(only));
+        }
         if(target=="freehand"){
             if(actionBusy||busy){refreshQueued=true;return;}
+            if(requested.empty())requested=freehand.load();
             if(worker.joinable())worker.join();busy=true;state();
             auto accounts=freehand;auto codexAccounts=shared;auto codexExe=codex.empty()?cli:codex;HWND h=window;
-            worker=std::jthread([accounts,codexAccounts,codexExe,h](std::stop_token stop){
-                for(const auto& profile:accounts.load()){
+            worker=std::jthread([accounts,codexAccounts,codexExe,h,requested=std::move(requested)](std::stop_token stop){
+                for(const auto& profile:requested){
                     if(stop.stop_requested())break;Json value;
                     try{value=accounts.queryLimits(profile,codexAccounts,codexExe,stop);}catch(const std::exception& e){value={{"id",utf8(profile.id)},{"state","error"},{"error",e.what()}};}
                     if(stop.stop_requested())break;auto* event=new Json({{"type","account"},{"data",value}});if(!PostMessageW(h,resultMessage,0,reinterpret_cast<LPARAM>(event)))delete event;
@@ -63,7 +69,8 @@ struct Dashboard {
         if(reader.empty())return;
         if(busy||actionBusy){refreshQueued=true;return;}
         if(worker.joinable())worker.join();
-        busy=true;state();auto profiles=store.load();auto data=shared;auto exe=reader;HWND h=window;
+        auto profiles=requested.empty()?store.load():std::move(requested);
+        busy=true;state();auto data=shared;auto exe=reader;HWND h=window;
         worker=std::jthread([profiles,data,exe,h](std::stop_token stop){
             for(const auto&p:profiles) {
                 if(stop.stop_requested())break;
@@ -143,7 +150,7 @@ struct Dashboard {
                 else if(action=="rename")data.rename(target,name);
                 else if(action=="remove"){progress("Удаляем из списка…",false);accounts.remove(target);}
                 result["id"]=utf8(target.id);result["name"]=utf8(action=="rename"?name:target.name);
-                auto close=[&]{progress("Подготавливаем общий вход Codex…");requireIdleCodexCli(accounts,cliExe,desktopExe);if(!desktopExe.empty())closeSharedCodex(accounts,desktopExe,stop);};
+                auto close=[&]{progress("Подготавливаем общий вход Codex…");closeCodexCli(accounts,cliExe,desktopExe,stop);if(!desktopExe.empty())closeSharedCodex(accounts,desktopExe,stop);};
                 auto launch=[&]{progress(useCli?"Открываем Codex CLI…":"Открываем Codex…",false);if(useCli)launchCodexCli(accounts,cliExe);else launchSharedCodex(accounts,desktopExe);};
                 if(action=="recover"){progress("Восстанавливаем вход…",false);accounts.recover(close,launch);}
                 if(action=="relogin") {
@@ -154,7 +161,7 @@ struct Dashboard {
                     } temporary{data.root/(L"relogin-"+newId())};
                     writeText(temporary.path/L"config.toml",L"cli_auth_credentials_store = \"file\"\n");
                     progress("Выберите аккаунт и рабочее пространство в браузере…");
-                    auto renewed=browserCodexLogin(accounts,temporary.path,exe,stop);
+                    auto renewed=browserCodexLogin(accounts,temporary.path,exe,stop,accounts.browserHome(target));
                     authIdentity(renewed);
                     const bool active=accounts.activeId()==utf8(target.id);
                     if(active||accounts.hasSaved(target)){
@@ -198,6 +205,7 @@ struct Dashboard {
             if(action=="ready"){setTarget(initialTarget.empty()?m.value("target",codex.empty()&&!freehand.exe.empty()?std::string("freehand"):std::string("codex")):initialTarget);initialTarget.clear();}
             else if(action=="target")setTarget(m.at("target").get<std::string>());
             else if(action=="refresh")refresh();
+            else if(action=="refreshProfile")refresh(m.at("id").get<std::string>());
             else if(action=="theme") {
                 BOOL dark=m.value("dark",false)?TRUE:FALSE;
                 DwmSetWindowAttribute(window,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));

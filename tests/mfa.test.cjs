@@ -14,6 +14,12 @@ const form=(title)=>`<h1>${title}</h1><fieldset><form method="post" action="/mfa
  await page.setContent('<form action="/mfa-challenge/test"><input autocomplete="one-time-code" type="text" inputmode="numeric" name="sms_code"><input type="tel" name="phone" autocomplete="tel"><button type="submit">Go</button></form>');assert.equal((await detectStep(page)).kind,'manual');
  await page.setContent('<form action="/email-verification"><input type="text" name="code" autocomplete="one-time-code" maxlength="6" inputmode="numeric"><button type="submit">Go</button></form>');assert.equal((await detectStep(page)).kind,'manual');
  await page.setContent('<form action="/mfa-challenge/test">'+Array.from({length:6},(_,i)=>`<input name="digit${i}" maxlength="1" inputmode="numeric">`).join('')+'<button type="submit">Go</button></form><script>window.submitted="";document.querySelector("form").onsubmit=e=>{e.preventDefault();submitted=[...document.querySelectorAll("input")].map(x=>x.value).join("");};</script>');assert.equal((await detectStep(page)).indexes.length,6);await fillStep(page,{secret},new Set());assert.equal((await page.evaluate(()=>submitted)).length,6);
- console.log('PASS: RFC6238; posted MFA form attributes in 5 languages including no text; disabled submit becomes enabled; no duplicate submit; missing secret waits; phone/email verification manual; six input boxes');
+ await page.setContent(form('')+'<div id="challenge-form">Manual check</div>');
+ const pendingCaptcha=new Set();
+ assert.equal(await fillStep(page,{secret},pendingCaptcha),'wait');
+ assert.equal(await page.locator('#code').inputValue(),'');
+ await page.locator('#challenge-form').evaluate(node=>node.remove());
+ assert.equal(await fillStep(page,{secret},pendingCaptcha),'totp');
+ console.log('PASS: CAPTCHA pause and resume; RFC6238; posted MFA form attributes in 5 languages including no text; disabled submit becomes enabled; no duplicate submit; missing secret waits; phone/email verification manual; six input boxes');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1)});

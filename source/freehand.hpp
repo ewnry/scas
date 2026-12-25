@@ -81,16 +81,22 @@ struct FreehandAccounts {
  }
  SharedAccounts runtime()const{return {store,home,fs::path(knownFolder(FOLDERID_RoamingAppData))/L"Freehand (Unofficial Windows)",false};}
  void close(std::stop_token stop)const {
-  closeSharedCodex(runtime(),exe,stop);
-  auto cli=exe.parent_path()/L"resources"/L"freehand"/L"freehand.exe";
-  for(int n=0;n<40;n++){if(sharedProcesses(runtime(),cli).empty())return;if(stop.stop_requested())throw std::runtime_error("Действие отменено.");Sleep(100);}
-  throw std::runtime_error("Freehand ещё выполняет задачи. Закройте приложение через «Quit» и завершите CLI Freehand.");
+  auto accounts=runtime();
+  auto windows=sharedProcesses(accounts,exe);
+  for(DWORD pid:windows){
+   if(stop.stop_requested())throw std::runtime_error("Действие отменено.");
+   requestCodexQuit(pid);
+  }
+  auto backend=exe.parent_path()/L"resources"/L"freehand"/L"freehand.exe";
+  for(DWORD pid:sharedProcesses(accounts,backend))finishAppProcess(pid,backend,stop,3000);
+  for(DWORD pid:windows)finishAppProcess(pid,exe,stop,3000);
+  if(!sharedProcesses(accounts,backend).empty()||!sharedProcesses(accounts,exe).empty())
+   throw std::runtime_error("Freehand снова запустился. Повторите переключение.");
  }
  void launch()const {launchSharedCodex(runtime(),exe);}
  void select(const Profile& profile)const {auto value=read();auto id=utf8(profile.id);if(!value["accounts"].contains(id))throw std::runtime_error("Аккаунт Freehand не найден.");value["active"]=id;writeBinary(authFile(),value.dump(1));}
  void remove(const Profile& profile)const {auto value=read();auto id=utf8(profile.id);if(value.value("active",Json())==id)throw std::runtime_error("Сначала переключитесь на другой аккаунт.");if(!value["accounts"].contains(id))throw std::runtime_error("Аккаунт Freehand не найден.");value["accounts"].erase(id);writeBinary(authFile(),value.dump(1));auto labels=names();labels.erase(id);writeBinary(store.root/L"freehand-names.json",labels.dump());}
  Profile waitForLoginReceipt(const fs::path& receiptFile,HANDLE process,const wstring& name,std::stop_token stop)const {
-  auto deadline=GetTickCount64()+600000;
   for(;;){
    if(fs::exists(receiptFile)){
     auto result=Json::parse(readBinary(receiptFile));
@@ -103,7 +109,6 @@ struct FreehandAccounts {
    }
    if(stop.stop_requested())throw std::runtime_error("Вход Freehand отменён.");
    if(WaitForSingleObject(process,100)==WAIT_OBJECT_0){if(fs::exists(receiptFile))continue;throw std::runtime_error("Вход Freehand не завершён. Повторите вход.");}
-   if(GetTickCount64()>deadline)throw std::runtime_error("Время входа Freehand истекло.");
   }
  }
  Profile signIn(const wstring& name,Json credentials,std::stop_token stop)const {

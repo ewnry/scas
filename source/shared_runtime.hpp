@@ -207,7 +207,7 @@ struct LoginBrowser {
         if(!success||wrote!=bytesToWrite.size())throw std::runtime_error("Не удалось передать данные для входа.");
     }
 };
-std::string browserCodexLogin(const SharedAccounts& accounts,const fs::path& loginHome,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
+std::string browserCodexLogin(const SharedAccounts& accounts,const fs::path& loginHome,const fs::path& exe,std::stop_token token,const fs::path& browserProfile,Json credentials=Json()) {
     Rpc rpc(accountReaderExe(exe),accounts.environment(loginHome),token);
     rpc.request(0,"initialize",{{"clientInfo",{{"name","codex_account_switch"},{"version","2.0.0"}}},{"capabilities",{{"experimentalApi",true}}}});
     rpc.send({{"method","initialized"}});
@@ -215,21 +215,32 @@ std::string browserCodexLogin(const SharedAccounts& accounts,const fs::path& log
     auto url=wide(result.at("authUrl").get<std::string>());
     if(!url.starts_with(L"https://auth.openai.com/")&&!url.starts_with(L"https://chatgpt.com/"))
         throw std::runtime_error("Codex вернул неизвестный адрес входа.");
+    if(!credentials.is_object())credentials=Json::object();
+    struct CloseSignal {
+        fs::path path;
+        ~CloseSignal(){std::error_code error;fs::remove(path,error);}
+    } signal{loginHome/(L"close-browser-"+newId())};
+    credentials["url"]=utf8(url);
+    credentials["closeFile"]=utf8(signal.path.wstring());
+    credentials["browserProfile"]=utf8(browserProfile.wstring());
     LoginBrowser browser;
-    if(credentials.is_object()) {
-        credentials["url"]=utf8(url);browser.start(credentials);
-        for(auto key:{"password","secret"})if(credentials.contains(key)&&credentials[key].is_string()) {
-            auto& secret=credentials[key].get_ref<std::string&>();SecureZeroMemory(secret.data(),secret.size());
-        }
-        credentials.clear();
-    }else if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
-        throw std::runtime_error("Не удалось открыть браузер для входа.");
-    rpc.waitForLogin(result.at("loginId").get<std::string>());
-    return readBinary(loginHome/L"auth.json");
+    browser.start(credentials);
+    for(auto key:{"password","secret"})if(credentials.contains(key)&&credentials[key].is_string()){
+        auto& secret=credentials[key].get_ref<std::string&>();
+        SecureZeroMemory(secret.data(),secret.size());
+    }
+    credentials.clear();
+    rpc.waitForLogin(result.at("loginId").get<std::string>(),browser.process.h);
+    auto login=readBinary(loginHome/L"auth.json");
+    try {
+        writeText(signal.path,L"1");
+        WaitForSingleObject(browser.process.h,3000);
+    }catch(const std::exception&){}
+    return login;
 }
 void signInAccount(const SharedAccounts& accounts,const Profile& profile,const fs::path& exe,std::stop_token token,Json credentials=Json()) {
     accounts.prepareBank(profile);
-    accounts.save(profile,browserCodexLogin(accounts,accounts.loginHome(profile),exe,token,std::move(credentials)));
+    accounts.save(profile,browserCodexLogin(accounts,accounts.loginHome(profile),exe,token,accounts.browserHome(profile),std::move(credentials)));
 }
 
 fs::path findCodexCli(const fs::path& desktop){
@@ -250,10 +261,42 @@ fs::path findCodexCli(const fs::path& desktop){
     if(!desktop.empty()){auto bundled=desktop.parent_path()/L"resources"/L"codex.exe";if(fs::is_regular_file(bundled))return bundled;}
     return {};
 }
-void requireIdleCodexCli(const SharedAccounts& accounts,const fs::path& cli,const fs::path& desktop){
-    vector<fs::path> binaries;if(!cli.empty())binaries.push_back(cli);
-    if(!desktop.empty()){auto core=desktop.parent_path()/L"resources"/L"codex.exe";if(fs::exists(core)&&std::find(binaries.begin(),binaries.end(),core)==binaries.end())binaries.push_back(core);}
-    for(const auto& binary:binaries)if(!sharedProcesses(accounts,binary,nullptr,true).empty())throw std::runtime_error("Завершите активные сессии Codex CLI перед сменой общего аккаунта.");
+// Keep a handle to the selected process so PID reuse cannot target a replacement.
+void finishAppProcess(DWORD pid,const fs::path& expectedPath,std::stop_token stop,DWORD graceMs=1500) {
+    if(pid==GetCurrentProcessId())throw std::runtime_error("Нельзя завершить текущий процесс SCAS.");
+    WinHandle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE,FALSE,pid));
+    if(!process.h){
+        if(GetLastError()==ERROR_INVALID_PARAMETER)return;
+        fail("Open application process");
+    }
+    if(WaitForSingleObject(process.h,0)==WAIT_OBJECT_0)return;
+    wchar_t actual[32768]{};DWORD length=32768;
+    if(!QueryFullProcessImageNameW(process.h,0,actual,&length))fail("Check application process");
+    if(_wcsicmp(actual,expectedPath.c_str())!=0)throw std::runtime_error("Путь процесса изменился. Повторите переключение.");
+    auto deadline=GetTickCount64()+graceMs;
+    while(WaitForSingleObject(process.h,50)==WAIT_TIMEOUT){
+        if(stop.stop_requested())throw std::runtime_error("Переключение отменено.");
+        if(GetTickCount64()>=deadline){
+            if(!TerminateProcess(process.h,0)&&WaitForSingleObject(process.h,0)!=WAIT_OBJECT_0)fail("Stop application process");
+            if(WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0)throw std::runtime_error("Процесс не завершился. Повторите переключение.");
+            return;
+        }
+    }
+}
+void closeCodexCli(const SharedAccounts& accounts,const fs::path& cli,const fs::path& desktop,std::stop_token stop={}) {
+    vector<fs::path> binaries;
+    if(!cli.empty())binaries.push_back(cli);
+    if(!desktop.empty()){
+        auto core=desktop.parent_path()/L"resources"/L"codex.exe";
+        if(fs::exists(core)&&std::find(binaries.begin(),binaries.end(),core)==binaries.end())binaries.push_back(core);
+    }
+    for(const auto& binary:binaries){
+        for(DWORD pid:sharedProcesses(accounts,binary,nullptr,true)){
+            if(pid==GetCurrentProcessId())continue;
+            if(stop.stop_requested())throw std::runtime_error("Переключение отменено.");
+            finishAppProcess(pid,binary,stop);
+        }
+    }
 }
 DWORD launchCodexCli(const SharedAccounts& accounts,const fs::path& cli){
     if(cli.empty())throw std::runtime_error("Codex CLI не найден.");

@@ -14,7 +14,7 @@ async function beginLogin(data,options={}){
  try{hostId=fs.readFileSync(path.join(home,'host_id'),'utf8').trim();}catch(e){if(e.code!=='ENOENT')throw e;}
  if(!hostId?.startsWith('urn:uuid:')){hostId='urn:uuid:'+crypto.randomUUID();save(path.join(home,'host_id'),hostId+'\n');}
  const verifier=crypto.randomBytes(32).toString('base64url'),state=crypto.randomBytes(32).toString('base64url'),nonce=crypto.randomBytes(32).toString('base64url');
- let resolveCompletion,rejectCompletion,timer;const session={finished:false,error:null};
+ let resolveCompletion,rejectCompletion;const session={finished:false,error:null};
  session.completion=new Promise((resolve,reject)=>{resolveCompletion=resolve;rejectCompletion=reject;});session.completion.catch(()=>{});
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');if(url.pathname!=='/auth/callback'){res.writeHead(404);res.end();return;}
@@ -31,13 +31,13 @@ async function beginLogin(data,options={}){
    if(!scopes.includes('chatgpt.tokens.use.direct'))throw Error('Не предоставлен доступ к подписке ChatGPT для Freehand');
    record.accounts[identity.sub]={...(record.accounts[identity.sub]||{}),subject:identity.sub,email:identity.email||'',issuer:identity.iss,client_id:clientId,ext_agent_host_id:hostId,access_token:token.access_token,refresh_token:token.refresh_token,id_token:token.id_token,token_type:token.token_type||'Bearer',expires_at:Date.now()/1000+Number(token.expires_in),scopes,plan_usage:true,saved_at:new Date().toISOString()};record.active=identity.sub;save(authFile,record);
    if(data.resultPath)save(data.resultPath,{status:"complete",subject:identity.sub});
-   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<meta charset="utf-8"><p>Вход выполнен. Можно вернуться в SCAS.</p>');session.finished=true;clearTimeout(timer);server.close();resolveCompletion();
-  }catch(e){res.writeHead(400);res.end('Freehand login failed. Return to SCAS.');if(data.resultPath)try{save(data.resultPath,{status:"error",message:e.message});}catch{}session.error=e;session.finished=true;clearTimeout(timer);server.close();rejectCompletion(e);}
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<meta charset="utf-8"><p>Вход выполнен. Можно вернуться в SCAS.</p>');session.finished=true;server.close();resolveCompletion();
+  }catch(e){res.writeHead(400);res.end('Freehand login failed. Return to SCAS.');if(data.resultPath)try{save(data.resultPath,{status:"error",message:e.message});}catch{}session.error=e;session.finished=true;server.close();rejectCompletion(e);}
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(options.port||0,'127.0.0.1',resolve);});
  const redirectUri='http://127.0.0.1:'+server.address().port+'/auth/callback';
  const params=new URLSearchParams({client_id:'dynamic_agent_client',response_type:'code',redirect_uri:redirectUri,scope:SCOPE,resource:RESOURCE,state,nonce,code_challenge:crypto.createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',ext_agent_host_id:hostId,agent_name_hint:'Freehand'});
- session.url=BASE+'/api/accounts/authorize?'+params;session.close=()=>{clearTimeout(timer);server.close();};
- timer=setTimeout(()=>{session.error=Error('Время входа Freehand истекло');session.finished=true;server.close();rejectCompletion(session.error);},600000);return session;
+ session.url=BASE+'/api/accounts/authorize?'+params;session.close=()=>{server.close();};
+ return session;
 }
 module.exports={beginLogin,validateToken};

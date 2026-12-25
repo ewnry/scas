@@ -135,7 +135,8 @@ function renderAccounts() {
     let node = accountNodes.get(profile.id);
     if (!node) {
       node = document.createElement('article'); node.className = 'account-card'; node.dataset.id = profile.id; node.setAttribute('role', 'listitem');
-      node.innerHTML = `<button class="account-main" data-open="${escapeHtml(profile.id)}"></button><button class="row-switch button" data-switch="${escapeHtml(profile.id)}"></button><button class="row-delete icon-button" data-remove="${escapeHtml(profile.id)}" aria-label="Удалить аккаунт">${icon('close')}</button>`;
+      node.innerHTML = `<button class="account-main" data-open="${escapeHtml(profile.id)}"></button><button class="row-switch button" data-switch="${escapeHtml(profile.id)}"></button><button class="row-refresh icon-button" data-refresh="${escapeHtml(profile.id)}" aria-label="Проверить лимиты">${icon('refresh')}</button><button class="row-delete icon-button" data-remove="${escapeHtml(profile.id)}" aria-label="Удалить аккаунт">${icon('close')}</button>`;
+      node.querySelector('.row-refresh').onclick = () => send('refreshProfile', {id:profile.id});
       accountNodes.set(profile.id, node);
     }
     if (node === next) next = next.nextElementSibling;
@@ -154,6 +155,10 @@ function renderAccounts() {
     setText(switchButton, opening ? '…' : profile.id === data.activeId ? 'Открыть' : 'Переключить');
     switchButton.disabled = !!pending || !data.installed || !!data.needsRecovery;
     switchButton.title = `Открыть ${targetLabel()}: ${profile.name}`;
+    const refreshButton = node.querySelector('.row-refresh');
+    refreshButton.disabled = data.busy || !!pending || !data.installed || !!data.needsRecovery;
+    refreshButton.title = `Проверить лимиты «${profile.name}»`;
+    refreshButton.setAttribute('aria-label', refreshButton.title);
     const removeButton = node.querySelector('.row-delete');
     removeButton.disabled = !!pending || profile.id === data.activeId || !!data.needsRecovery;
     removeButton.title = profile.id === data.activeId ? 'Сначала переключитесь на другой аккаунт' : `Удалить «${profile.name}»`;
